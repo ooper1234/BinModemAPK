@@ -132,6 +132,16 @@ fn main() {
         } else {
             patched
         };
+        // The fax tab's rows wrap and are held to the screen too. A row of
+        // the page's size, resolution and ink, wider than a phone, made the
+        // room the page is centred in wider than the screen: the page was
+        // drawn a quarter of the way in and ran off the right-hand edge.
+        let patched = if name == "faxwin" {
+            assert!(patched.contains("ui.horizontal(|ui| {"), "faxwin.rs: no rows to wrap");
+            patched.replace("ui.horizontal(|ui| {", "crate::app::mobile::wrapped(ui, |ui| {")
+        } else {
+            patched
+        };
         let patched = if name == "live" {
             let mut patched = patched;
             for (from, to) in [
