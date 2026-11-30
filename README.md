@@ -40,12 +40,12 @@ desktop window's own controls:
 Also: settings and SIP accounts kept in the app's private storage, and the
 microphone permission asked for on first launch.
 
-### The modem: upstream 5.5.0, unpatched
+### The modem: upstream 5.10.0
 
-The submodule is at upstream 5.5.0 (`69dd399`): V.92
+The submodule is at upstream 5.10.0 (`8343be8`): V.92
 with PCM upstream (the **V.92** entry in the mode box, `AT+MS=V92`), quick
 connect, V.8 bis, HST, x2, and the rest of upstream's modulations. The Android
-build applies no patches to it. On the phone:
+build applies one patch to it, `android/patches/x2-dialout.patch` (below). On the phone:
 
 - **Status** shows upstream's call card, with the PCM down and PCM up rate
   menus.

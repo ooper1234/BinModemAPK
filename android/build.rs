@@ -60,8 +60,10 @@ fn main() {
         }
         let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
         println!("cargo:rerun-if-changed={}", path.display());
-        // The desktop entry point is replaced by src/lib.rs.
-        if name == "main" {
+        // The desktop entry points are replaced by src/lib.rs: the window
+        // (main), DialSnoop's (snoop), and the window's choice of renderer
+        // (window: OpenGL, else wgpu), which only they use.
+        if matches!(name.as_str(), "main" | "snoop" | "window") {
             continue;
         }
         // Files that make windows, combo boxes or sliders are copied with
@@ -101,6 +103,12 @@ fn main() {
                     "        ui.horizontal(|ui| {\n            ui.label(RichText::new(\"BINMODEM\")",
                     "        crate::app::mobile::wrapped(ui, |ui| {\n            ui.label(RichText::new(\"BINMODEM\")",
                 ),
+                // The Modem / Fax switch on a row of its own: at the right of
+                // the call keys it was drawn over the mode box.
+                (
+                    "            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {\n                ui.spacing_mut().item_spacing.x = 0.0;",
+                    "            ui.end_row();\n            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {\n                ui.spacing_mut().item_spacing.x = 0.0;",
+                ),
                 // The line's state and the Setup key on a row of their own,
                 // not squeezed to "..." beside the build.
                 (
@@ -108,8 +116,8 @@ fn main() {
                     "            ui.end_row();\n            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {\n                let Some(state) = state else {",
                 ),
                 (
-                    "        // The keys a call is made with.\n        ui.horizontal(|ui| {",
-                    "        // The keys a call is made with.\n        crate::app::mobile::wrapped(ui, |ui| {",
+                    "            .show(ui, |ui| {\n        ui.horizontal(|ui| {\n            if ui\n                .add(face_key(\"Dial\")",
+                    "            .show(ui, |ui| {\n        crate::app::mobile::wrapped(ui, |ui| {\n            if ui\n                .add(face_key(\"Dial\")",
                 ),
             ] {
                 assert_eq!(patched.matches(from).count(), 1, "app.rs: `{from}` has changed upstream");
