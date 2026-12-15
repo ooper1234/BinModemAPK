@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
 import android.provider.OpenableColumns;
+import android.util.Log;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -26,24 +27,45 @@ public class MainActivity extends NativeActivity {
     /** The copied file's path, "" for cancelled, null while nothing is due. */
     private volatile String picked;
 
-    /** Open the system picker for these MIME types ("*&#47;*" for any). */
-    public void pickFile(final String[] mimeTypes) {
+    /** The Google Photos app, which can hand over a picture of its own. */
+    private static final String PHOTOS = "com.google.android.apps.photos";
+
+    /**
+     * Open a picker for these MIME types. With photos: Google Photos where it
+     * is installed, else Android's photo picker (13 and later), else the
+     * gallery. Without: the document picker -- Files, Drive, Downloads.
+     */
+    public void pickFile(final String[] mimeTypes, final boolean photos) {
         picked = null;
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
-                intent.addCategory(Intent.CATEGORY_OPENABLE);
-                if (mimeTypes == null || mimeTypes.length == 0) {
-                    intent.setType("*/*");
-                } else if (mimeTypes.length == 1) {
-                    intent.setType(mimeTypes[0]);
+                Intent intent;
+                if (photos) {
+                    intent = new Intent(Intent.ACTION_GET_CONTENT);
+                    intent.setType("image/*");
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setPackage(PHOTOS);
+                    if (intent.resolveActivity(getPackageManager()) == null) {
+                        if (android.os.Build.VERSION.SDK_INT >= 33) {
+                            intent = new Intent("android.provider.action.PICK_IMAGES");
+                        } else {
+                            intent = new Intent(Intent.ACTION_GET_CONTENT);
+                            intent.setType("image/*");
+                            intent.addCategory(Intent.CATEGORY_OPENABLE);
+                            intent = Intent.createChooser(intent, null);
+                        }
+                    }
                 } else {
+                    intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
                     intent.setType("*/*");
-                    intent.putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes);
+                    if (mimeTypes != null && mimeTypes.length > 0) {
+                        intent.putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes);
+                    }
                 }
                 try {
-                    startActivityForResult(Intent.createChooser(intent, null), PICK);
+                    startActivityForResult(intent, PICK);
                 } catch (Exception e) {
                     picked = "";
                 }
@@ -67,6 +89,7 @@ public class MainActivity extends NativeActivity {
             return;
         }
         final Uri uri = (resultCode == RESULT_OK && data != null) ? data.getData() : null;
+        Log.i("BinModem", "picker: result " + resultCode + ", " + uri);
         if (uri == null) {
             picked = "";
             return;
@@ -75,7 +98,9 @@ public class MainActivity extends NativeActivity {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                picked = copy(uri);
+                String path = copy(uri);
+                Log.i("BinModem", "picker: copied to " + path);
+                picked = path;
             }
         }).start();
     }
@@ -90,7 +115,9 @@ public class MainActivity extends NativeActivity {
             // Keep the plain name.
         }
         name = name.replaceAll("[/\\\\]", "_");
-        File dir = new File(getExternalFilesDir(null), "picked");
+        // The app's own private storage, always writable: the shared
+        // external folder refused a write on one Android 11.
+        File dir = new File(getFilesDir(), "picked");
         dir.mkdirs();
         File out = new File(dir, name);
         try (InputStream in = getContentResolver().openInputStream(uri);
@@ -105,6 +132,7 @@ public class MainActivity extends NativeActivity {
             }
             return out.getAbsolutePath();
         } catch (Exception e) {
+            Log.w("BinModem", "picker: could not copy " + uri, e);
             return "";
         }
     }

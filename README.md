@@ -1,140 +1,91 @@
 # BinModemAPK
+
 This is not official.
 
-An Android build of [BinModem](https://github.com/CasualArclamp/BinModem), the
-dial-up softmodem in Rust. The upstream source is the `BinModem/` submodule and
-is not modified; `android/` borrows its GUI modules unchanged and adds an
-Android entry point.
+An Android app for [BinModem](https://github.com/CasualArclamp/BinModem), the
+dial-up softmodem in Rust by CasualArclamp. The modem is BinModem's own: the
+`BinModem/` submodule, at upstream 6.4.2, used as it is. The interface is this
+app's own, written for a phone: nothing of BinModem's desktop window is used.
 
-## What the Android build adds
+## What it does
 
-![The four tabs: Line, Terminal, Scopes, Status](docs/phone.png)
+![Call, Terminal and Fax, on an Android emulator](docs/phone.png)
 
-A layout for a phone held upright (`android/src/mobile.rs`), built from the
-desktop window's own controls:
+Five pages under a bar of tabs, and a strip at the top that always says what
+the call is doing (Idle, Dialling, Connecting, Online, Faxing), its modulation
+and rates, and whether the line is up.
 
-- **Line**: the line, the call and every setting, wrapped into one column.
-  Dial, Network, Advanced, Files, Fax and Error control open as full-screen
-  sheets with a close button.
-- **Terminal**: the terminal sized to fit 80 columns across (untick *fit
-  width* for a font slider), with Esc, Tab, Ctrl-C, the arrows, Del, `+++`
-  and Enter as buttons, since a phone keyboard has none of them. Tapping the
-  terminal raises the keyboard.
-- **Scopes**: waterfall, spectrum and constellation, stacked.
-- **Status**: the call's state and rates, the V.90 rate menu, Retrain, and
-  what the far end said about itself.
-- A strip along the top with the call state and the modem's lights, always in
-  view, and a **Sound** toggle (lit while on, like V.8). On, you hear the
-  call and the monitor opens by itself; off is silence: it closes the
-  monitor, and on a sound-card line silences the modem's own tones too, so
-  there the far end hears nothing from this side while it is off. A SIP call
-  carries on as normal either way.
-- **Caller** and **Answerer** toggles in place of Listen (on the Line tab, and
-  above the waterfall on Scopes): each side of the call on or off, both for
-  what you hear and for what the spectrum and waterfall draw. Which one is
-  your modem follows who dialled, and is marked "(you)" during a call. Over
-  SIP your own side is mixed into what you hear at about the far end's level;
-  on a sound-card line it is already coming out of the phone, so only the
-  spectrum follows that switch. All three switches are remembered between runs.
+- **Call**: open the line (a SIP account, or the phone's own microphone and
+  speaker), type a number, pick the mode, and Call, Answer or Hang up. An
+  incoming SIP call shows a banner with Answer and Decline. During a call: the
+  modulation, the rates each way, error control and compression, the time,
+  the received level and the receiver's constellation.
+- **Terminal**: what the modem says, through a terminal emulator (ANSI
+  colours, 80 columns fitted to the screen), and what you type: AT commands,
+  or a board's menus once connected. A row of keys a phone keyboard lacks
+  (Esc, Tab, Ctrl-C, arrows, `+++`, Enter); with the keyboard up the page
+  keeps the terminal in view.
+- **Fax**: pick a document with **Photos** (Google Photos, or Android's photo
+  picker) or **Files** (Files, Drive, Downloads; pictures and PDFs). Send it
+  as text or photo in black and white, or in grey or colour (JPEG) to a
+  machine that reads it, at standard or fine resolution, with a preview.
+  **Receive** answers the next call as a fax. Pages that arrive are shown,
+  and can be saved as PNG.
+- **Log**: every step of the line and the call, timed, with Copy all: what to
+  read when a call does not go through.
+- **Settings**: the SIP account, the line, error control and compression,
+  V.92 PCM upstream, answering automatically, hearing the call, recording
+  calls (stereo WAV), the drive level, extra AT commands, the fax machine's
+  name, ECM and V.34 fax, and the terminal's font.
 
-Also: settings and SIP accounts kept in the app's private storage, and the
-microphone permission asked for on first launch.
+Modes: V.92, V.90, V.91, V.34, x2, K56flex, V.32bis, V.32, V.22bis, V.23,
+V.21, Bell 212A, Bell 103, Bell 202, HST, V.33 and V.ARC (as BinModem has
+them).
 
-### The modem: upstream 5.10.0
+## How it is put together
 
-The submodule is at upstream 5.10.0 (`8343be8`): V.92
-with PCM upstream (the **V.92** entry in the mode box, `AT+MS=V92`), quick
-connect, V.8 bis, HST, x2, and the rest of upstream's modulations. The Android
-build applies one patch to it, `android/patches/x2-dialout.patch` (below). On the phone:
+- `android/src/engine.rs`: the modem on a thread of its own. BinModem's
+  `Modem` and its line -- `sip::Line` or `line::Duplex` (the sound card) --
+  stepped the way BinModem's headless `modem-sip` steps them. The interface
+  sends it commands and reads a snapshot of the call, the terminal's bytes,
+  the log and received pages.
+- `android/src/ui/`: the interface (egui), one file a page.
+- `android/src/doc.rs`: pictures (image) and PDFs (hayro) made into fax pages.
+- `android/src/lib.rs`: Android around it: the microphone permission, the
+  soft keyboard, the system bars, and the file picker
+  (`android/java/.../MainActivity.java`, a NativeActivity with Android's
+  pickers added; a picked file is copied into the app's private storage).
 
-- **Status** shows upstream's call card, with the PCM down and PCM up rate
-  menus.
-- **Terminal** has upstream's tabs beside the terminal: transcript, **fax**
-  (laid out in one column) and **review** (upstream's reader for recordings
-  of calls). Review's Open is a file dialog, which Android lacks, so the
-  recordings Record has made are listed above it to open with a tap.
-- The faceplate's Scopes and Fax keys go to the Scopes page and the fax tab.
-- The layout keeps clear of the status and navigation bars and of the
-  keyboard (Android's content rectangle). With the keyboard up, the tabs and
-  lamps step aside and the extra keys fit in one row, so the terminal stays
-  in view.
-- The faceplate is upstream's readout across the width: the desktop puts the
-  lamps beside it, which does not fit a phone, and the lamps are in the strip
-  at the top here anyway.
-- The tabs have icons.
-- Upstream's line controls also start fax calls, take received pages and
-  show the incoming-call prompt. Only the Line page draws them, so on the
-  other pages they run unseen; otherwise Send fax on the fax tab did nothing.
+Of BinModem the app uses the crates `modem`, `sip`, `line`, `fax` and
+`terminal` (the escape-sequence decoder; the drawing is the app's).
 
-`android/patches/long-dil.patch` (read the DIL twice) still applies but is not
-applied by `build-apk.sh`.
+To look at the interface without a phone (Linux, needs ALSA, PipeWire and X11):
 
-### x2 dialling out (`android/patches/x2-dialout.patch`)
+    cd android && BINMODEM_PAGE=fax cargo run --release --example preview
 
-Upstream serves U.S. Robotics x2 but cannot dial out with it. This build
-adds the calling side: **x2** in the mode box, or `AT+MS=X2`.
+`BINMODEM_PAGE` is `call`, `terminal`, `fax`, `log` or `settings`;
+`BINMODEM_SIZE=411x731` sets the size in points, `BINMODEM_PICK=<file>` is
+what the picker hands back, and `BINMODEM_SOFT_KEYBOARD` draws as if a
+keyboard came up for a text box.
 
-- **Calling:** V.34's call modem through phase 2. If the server offers x2 in
-  its INFO0a, the client sends x2's marker after the server's probe and takes
-  the call from phase 3: 32000 down to start with, then 56000 once the line
-  has been clean for two seconds, and V.34 up. If the server doesn't offer
-  x2, the call simply carries on as V.34.
-- **Answering:** `AT+MS=X2` is an x2 server, whatever S70 says.
-- **SIP only:** the client reads the server's G.711 octets as octets, so it
-  needs a SIP line in PCMU. Over a sound card it will not reach data mode,
-  and says so in the Line notes.
-- **Lost packets:** the client finds the server's frames by the alignment
-  pattern, not by counting octets, and finds them again when a lost or
-  repeated packet moves them. A downstream that keeps losing frames asks for
-  a lower rate.
+## Tested
 
-Fixes to upstream's code that this needed:
-- the simulated x2 client's upstream encoder takes a whole mapping frame of
-  bits at once, so it now asks for two frames' worth to be queued; with 64,
-  ones went into the middle of every frame and V.42 never came up;
-- the x2 server waits for the client's marker 800 ms after its L1 *plus the
-  round trip*, which on a SIP call (two jitter buffers) can be 700 ms.
+`android/tests/engine_pair.rs` runs two of the app's engines on one machine,
+each on a SIP account pointing at the other (real SIP and RTP on localhost):
+V.34 connects at 33 600 and carries text both ways, V.92 connects with PCM
+upstream (56 000 / 24 000), x2 connects (54 666 / 28 800), and a fax delivers
+its page.
 
-Tested only in simulation: against upstream's x2 server (written from the
-same facts), in the datapump, as two modems wired together, and as two modems
-over SIP media on one machine with packets lost on the way down
-(`crates/modem/tests/x2_sip.rs`). It has not met a U.S. Robotics or 3Com x2
-server.
+    cd android && cargo test --release --test engine_pair
 
-### How it is put together
-
-Upstream is not edited. `android/build.rs` copies the GUI files that need it
-into the build directory and swaps four things in the copy: wrapping rows for ones held to the screen,
-with text that does not fit shortened with "..." (in egui, one overflowing
-row -- a SIP address, which has nowhere to break -- shifts or widens every
-row after it), combo boxes and sliders for versions that move to a new row when
-they do not fit (egui cannot wrap them otherwise), and windows for
-full-screen sheets.
-In `app.rs` the Listen button becomes the Caller/Answerer switches; in
-`live.rs` the sound-card output, the monitor and the spectrum go through the
-switches (mixing our own side in where it is on), and fails the build if those lines change upstream. It
-also adds `mod mobile;` inside `app`, which is how the phone layout reaches
-the window's private state.
-
-To look at the layout without a phone (Linux, needs ALSA and X11):
-
-    cd android && BINMODEM_PAGE=terminal cargo run --example preview
-
-`BINMODEM_PAGE` is `line`, `terminal`, `scopes` or `status`;
-`BINMODEM_INSETS=0,330` draws as if the keyboard were up;
-`BINMODEM_OPEN=dial|network|advanced|files|fax|error` opens a window too
-(and `v90`, `sip` pick those, `long` draws a SIP call's long status row; several can be given, comma-separated).
+The interface was run on an x86_64 Android 11 emulator: typing in the SIP
+fields, `ATI` in the terminal, and a photo picked through the Photos key.
+Not yet on a phone against a real SIP provider.
 
 ## Limits
 
-- `Browse` opens Android's own file picker, so a document can come from
-  Google Photos, Drive, Downloads or any other app that offers files. The
-  chosen file is copied to `Android/data/io.github.binmodem/files/picked`.
-  This is `android/java/.../MainActivity.java`: the NativeActivity with the
-  picker added, compiled by `build-apk.sh`. Choosing a folder (ZMODEM's
-  receive folder) uses the app's own file browser. Fax `Save` needs no
-  dialog: files go to `files/saved`.
 - arm64-v8a only, Android 8.0 (API 26) or newer (AAudio).
+- x2 and V.92 PCM need a SIP line in PCMU end to end.
 
 ## Building
 
@@ -145,9 +96,6 @@ To look at the layout without a phone (Linux, needs ALSA and X11):
 Needs Rust, a JDK, and an Android SDK with build-tools, a platform and the NDK.
 Without `KEYSTORE`/`KEYSTORE_PASS`/`KEY_ALIAS` set, a debug key is generated in
 `android/debug.keystore`.
-
-Every push also builds the APK in GitHub Actions (`Build APK` workflow); download
-it from the run's artifacts.
 
 ## License
 

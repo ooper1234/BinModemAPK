@@ -1,0 +1,167 @@
+//! The app's engine at both ends of a call: two of them on one machine, each
+//! with a SIP account that points at the other, as BinModem's own sip_pair
+//! test has two `modem-sip`s. What the interface asks of the engine --
+//! commands in, a snapshot and the terminal's bytes out -- and a call that
+//! gets to data, carries text both ways, and a fax that delivers its page.
+//!
+//! ```text
+//! cargo test --release --test engine_pair
+//! ```
+
+use std::net::UdpSocket;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use binmodem::engine::{Command, Received, Shared, spawn};
+
+fn free_port() -> u16 {
+    UdpSocket::bind("127.0.0.1:0").and_then(|s| s.local_addr()).expect("a UDP port").port()
+}
+
+fn account(me: u16, other: u16, name: &str) -> sip::Account {
+    sip::Account {
+        name: name.to_owned(),
+        registrar: format!("127.0.0.1:{other}"),
+        domain: "127.0.0.1".to_owned(),
+        username: name.to_owned(),
+        password: "unused".to_owned(),
+        register: false,
+        local_port: me,
+        ..sip::Account::default()
+    }
+}
+
+struct End {
+    shared: Arc<Shared>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    terminal: Vec<u8>,
+    notes: Vec<String>,
+}
+
+impl End {
+    fn new(account: sip::Account) -> Self {
+        let shared = Arc::new(Shared::default());
+        let thread = Some(spawn(Arc::clone(&shared)));
+        shared.send(Command::OpenSip(account));
+        Self { shared, thread, terminal: Vec::new(), notes: Vec::new() }
+    }
+
+    fn poll(&mut self) {
+        self.terminal.extend(self.shared.take_terminal());
+        self.notes.extend(self.shared.take_notes());
+    }
+
+    fn said(&self) -> String {
+        String::from_utf8_lossy(&self.terminal).into_owned()
+    }
+}
+
+impl Drop for End {
+    fn drop(&mut self) {
+        self.shared.quit();
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+fn run_until(ends: &mut [&mut End], seconds: u64, done: impl Fn(&[&mut End]) -> bool) -> bool {
+    let until = Instant::now() + Duration::from_secs(seconds);
+    while Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+        for e in ends.iter_mut() {
+            e.poll();
+        }
+        if done(ends) {
+            return true;
+        }
+    }
+    false
+}
+
+fn pair() -> (End, End) {
+    let (h, c) = (free_port(), free_port());
+    (End::new(account(h, c, "host")), End::new(account(c, h, "caller")))
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "two modems in real time: run it with --release")]
+fn a_data_call_between_two_engines_connects_and_carries_text() {
+    let (mut host, mut caller) = pair();
+    std::thread::sleep(Duration::from_millis(500));
+    host.shared.send(Command::Commands(vec!["AT+MS=V34".into()]));
+    host.shared.send(Command::AutoAnswer(true));
+    caller.shared.send(Command::Commands(vec!["AT+MS=V34".into(), "ATD5551234".into()]));
+    let up = run_until(&mut [&mut host, &mut caller], 60, |e| e.iter().all(|e| e.said().contains("CONNECT")));
+    let snap = caller.shared.snapshot();
+    assert!(up, "no CONNECT\nhost: {}\n{}\ncaller: {}\n{}", host.said(), host.notes.join("\n"), caller.said(), caller.notes.join("\n"));
+    assert_eq!(snap.standard, "V.34", "{snap:?}");
+    assert!(snap.receive.is_some_and(|r| r >= 14_400), "{snap:?}");
+    // Error control has to settle before text is sure to cross.
+    std::thread::sleep(Duration::from_secs(3));
+    caller.shared.send(Command::Type(b"hello from the caller\r".to_vec()));
+    host.shared.send(Command::Type(b"hello from the host\r".to_vec()));
+    let crossed = run_until(&mut [&mut host, &mut caller], 20, |e| {
+        e[0].said().contains("hello from the caller") && e[1].said().contains("hello from the host")
+    });
+    assert!(crossed, "host: {:?}\ncaller: {:?}", host.said(), caller.said());
+    eprintln!("connected: {} {:?}/{:?}", snap.standard, snap.receive, snap.transmit);
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "two modems in real time: run it with --release")]
+fn a_fax_between_two_engines_delivers_its_page() {
+    let (mut host, mut caller) = pair();
+    std::thread::sleep(Duration::from_millis(500));
+    // A page with something on it: bars across.
+    let lines: Vec<Vec<bool>> = (0..300).map(|y| (0..fax::page::WIDTH).map(|x| (x / 40 + y / 40) % 2 == 0).collect()).collect();
+    let page = fax::page::Page { lines, resolution: fax::page::Resolution::Standard };
+    caller.shared.send(Command::FaxPages { pages: vec![page], pictures: Vec::new(), ident: "CALLER".into(), ecm: true, v34: false });
+    host.shared.send(Command::FaxPages { pages: Vec::new(), pictures: Vec::new(), ident: "HOST".into(), ecm: true, v34: false });
+    host.shared.send(Command::Commands(vec!["AT+FCLASS=1".into()]));
+    host.shared.send(Command::AutoAnswer(true));
+    caller.shared.send(Command::Commands(vec!["AT+FCLASS=1".into(), "ATD5551234".into()]));
+    let mut got = Vec::new();
+    let until = Instant::now() + Duration::from_secs(120);
+    while Instant::now() < until && got.is_empty() {
+        std::thread::sleep(Duration::from_millis(100));
+        host.poll();
+        caller.poll();
+        got.extend(host.shared.take_received());
+    }
+    assert!(!got.is_empty(), "no page arrived\nhost: {}\ncaller: {}", host.notes.join("\n"), caller.notes.join("\n"));
+    match &got[0] {
+        Received::Page(p) => assert!(p.lines.len() > 250, "{} lines", p.lines.len()),
+        Received::Picture(_) => {}
+    }
+}
+
+/// Both ends on one carrier, the host answering; what the caller connects at.
+fn connects_on(carrier: &str) -> (String, Option<u32>, Option<u32>) {
+    let (mut host, mut caller) = pair();
+    std::thread::sleep(Duration::from_millis(500));
+    host.shared.send(Command::Commands(vec![format!("AT+MS={carrier}")]));
+    host.shared.send(Command::AutoAnswer(true));
+    caller.shared.send(Command::Commands(vec![format!("AT+MS={carrier}"), "ATD5551234".into()]));
+    let up = run_until(&mut [&mut host, &mut caller], 90, |e| e.iter().all(|e| e.said().contains("CONNECT")));
+    let snap = caller.shared.snapshot();
+    assert!(up, "{carrier}: no CONNECT\nhost: {}\n{}\ncaller: {}\n{}", host.said(), host.notes.join("\n"), caller.said(), caller.notes.join("\n"));
+    eprintln!("{carrier}: {} {:?}/{:?}", snap.standard, snap.receive, snap.transmit);
+    (snap.standard.to_owned(), snap.receive, snap.transmit)
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "two modems in real time: run it with --release")]
+fn a_v92_call_between_two_engines_connects_on_pcm() {
+    let (standard, receive, _) = connects_on("V92");
+    assert_eq!(standard, "V.92", "PCM upstream");
+    assert!(receive.is_some_and(|r| r > 33_600), "{receive:?}");
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "two modems in real time: run it with --release")]
+fn an_x2_call_between_two_engines_connects_on_x2() {
+    let (standard, receive, _) = connects_on("X2");
+    assert_eq!(standard, "x2");
+    assert!(receive.is_some_and(|r| r >= 32_000), "{receive:?}");
+}
