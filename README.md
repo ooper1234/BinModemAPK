@@ -56,6 +56,9 @@ them).
   the log and received pages.
 - `android/src/ui/`: the interface (egui), one file a page.
 - `android/src/doc.rs`: pictures (image) and PDFs (hayro) made into fax pages.
+- `android/res`: the launcher icon: BinModem's window icon, the one its
+  `.exe` carries (eframe's, which BinModem uses as its own), at each
+  density and as an adaptive icon.
 - `android/src/lib.rs`: Android around it: the microphone permission, the
   soft keyboard, the system bars, and the file picker
   (`android/java/.../MainActivity.java`, a NativeActivity with Android's

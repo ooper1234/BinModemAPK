@@ -36,8 +36,11 @@ out="$here/android/target/apk"
 rm -rf "$out" && mkdir -p "$out/staging/lib/arm64-v8a"
 cp "$here/android/target/aarch64-linux-android/release/libbinmodem.so" "$out/staging/lib/arm64-v8a/"
 
+# The launcher icon (android/res): BinModem's window icon, the one its .exe
+# carries, at each density, and as an adaptive icon.
+"$bt/aapt2" compile --dir "$here/android/res" -o "$out/res.zip"
 "$bt/aapt2" link -o "$out/unaligned.apk" -I "$platform/android.jar" \
-    --manifest "$here/android/AndroidManifest.xml"
+    --manifest "$here/android/AndroidManifest.xml" "$out/res.zip"
 # Native libraries are compressed to keep the download small; Android extracts
 # them at install (extractNativeLibs="true" in the manifest).
 (cd "$out/staging" && zip -q -9 -r "$out/unaligned.apk" lib)
