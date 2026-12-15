@@ -110,6 +110,10 @@ pub struct Snapshot {
     pub fax_class: bool,
     /// The speaker is quiet for a fax call (see [`FaxSound`]).
     pub fax_quiet: bool,
+    /// The call is T.38 fax: packets of data, and no sound to hear.
+    pub t38: bool,
+    /// The level of what the speaker is given, dBFS (silence when quiet).
+    pub heard_db: f32,
     /// Seconds kept so far, while recording.
     pub recording: Option<f64>,
 }
@@ -302,6 +306,10 @@ struct Engine {
     from_line: Vec<f32>,
     from_network: Vec<f32>,
     to_line: Vec<f32>,
+    /// What the modem said, before the drive: what the speaker plays of
+    /// this end's side.
+    said: Vec<f32>,
+    heard_db: f32,
 }
 
 impl Engine {
@@ -338,6 +346,8 @@ impl Engine {
             from_line: Vec::with_capacity(4096),
             from_network: Vec::with_capacity(2048),
             to_line: Vec::with_capacity(4096),
+            said: Vec::with_capacity(4096),
+            heard_db: -120.0,
         }
     }
 
@@ -596,12 +606,14 @@ impl Engine {
             self.modem.give_network_levels(&levels);
         }
         self.to_line.clear();
+        self.said.clear();
         let mut power = 0.0f32;
         for &s in &self.from_line {
             power += s * s;
             let said = self.modem.step(f64::from(s)) as f32;
             let drive = if self.modem.exact_levels() { 1.0 } else { self.drive };
             self.to_line.push(said * drive);
+            self.said.push(said);
             // The receiver reports its last decision on every sample until
             // the next symbol: a point is kept once, when it changes, so the
             // scatter is symbols and not one symbol thirty times.
@@ -673,11 +685,19 @@ impl Engine {
             }
         };
         self.fax_quiet = fax_quiet;
-        if self.monitor.is_some() && fax_quiet {
-            self.sink.push(&vec![0.0; self.from_line.len()]);
-        } else if self.monitor.is_some() {
-            let mixed: Vec<f32> = self.from_line.iter().zip(&self.to_line).map(|(a, b)| 0.5 * (a + b)).collect();
-            self.sink.push(&mixed);
+        // The far end as it arrives, and this end's side at a level of its
+        // own: what went down the line was driven at a tenth, which in the
+        // speaker was too quiet to hear -- a fax page being sent is this
+        // end's side alone.
+        let heard: Vec<f32> = if fax_quiet {
+            vec![0.0; self.from_line.len()]
+        } else {
+            self.from_line.iter().zip(&self.said).map(|(a, b)| 0.6 * a + 0.15 * b).collect()
+        };
+        let p = heard.iter().map(|s| s * s).sum::<f32>() / heard.len().max(1) as f32;
+        self.heard_db = 0.8 * self.heard_db + 0.2 * 10.0 * p.max(1e-12).log10();
+        if self.monitor.is_some() {
+            self.sink.push(&heard);
         }
         if let Some(rec) = self.recording.as_mut() {
             for (heard, sent) in self.from_line.iter().zip(&self.to_line) {
@@ -755,6 +775,8 @@ impl Engine {
         s.wave = self.wave.iter().copied().collect();
         s.fax_class = m.is_fax_class();
         s.fax_quiet = self.fax_quiet && m.fax_call().is_some();
+        s.t38 = matches!(&self.line, Line::Sip(l) if l.t38().is_some());
+        s.heard_db = self.heard_db;
         s.fax = m.fax_call().map(|f| FaxProgress {
             phase: f.phase_name(),
             sending: matches!(f.role(), fax::call::Role::Caller),

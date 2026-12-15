@@ -15,7 +15,7 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, platform: &mut Platform) {
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
             if let Some(f) = app.snap.fax.clone() {
-                progress_card(ui, &f);
+                progress_card(ui, &f, app.snap.t38);
             }
             document_card(app, ui, platform);
             send_card(app, ui);
@@ -25,13 +25,16 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, platform: &mut Platform) {
     });
 }
 
-fn progress_card(ui: &mut egui::Ui, f: &crate::engine::FaxProgress) {
+fn progress_card(ui: &mut egui::Ui, f: &crate::engine::FaxProgress, t38: bool) {
     card(ui, if f.sending { "SENDING" } else { "RECEIVING" }, |ui| {
         ui.label(RichText::new(f.phase).size(17.0).strong());
         if f.sheets > 0 {
             ui.label(RichText::new(format!("Page {} of {}", f.sheet.max(1), f.sheets)).color(TEXT_DIM));
         } else if f.received > 0 {
             ui.label(RichText::new(format!("{} page{} received", f.received, if f.received == 1 { "" } else { "s" })).color(TEXT_DIM));
+        }
+        if t38 {
+            ui.label(RichText::new("Over T.38: the pages go as data, with no sound to hear.").small().color(ACCENT));
         }
         if f.rate > 0 {
             ui.label(RichText::new(format!("{} bit/s", f.rate)).color(TEXT_DIM));

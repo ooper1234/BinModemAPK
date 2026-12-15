@@ -65,6 +65,9 @@ pub struct Settings {
     pub fax_tone: Tone,
     pub fax_ecm: bool,
     pub fax_v34: bool,
+    /// Let a fax call go over T.38: more sure over the internet, but its
+    /// pages are packets and make no sound.
+    pub fax_t38: bool,
     /// The terminal's font size, or 0 to fit 80 columns.
     pub font: f32,
 }
@@ -95,6 +98,7 @@ impl Default for Settings {
             fax_tone: Tone::Text,
             fax_ecm: true,
             fax_v34: true,
+            fax_t38: true,
             font: 0.0,
         }
     }
@@ -137,6 +141,7 @@ impl Settings {
                 "fax_tone" => s.fax_tone = Tone::ALL.into_iter().find(|t| t.name() == v).unwrap_or_default(),
                 "fax_ecm" => s.fax_ecm = on,
                 "fax_v34" => s.fax_v34 = on,
+                "fax_t38" => s.fax_t38 = on,
                 "font" => s.font = v.parse().unwrap_or(0.0),
                 _ => {}
             }
@@ -147,7 +152,7 @@ impl Settings {
     pub fn save(&self) {
         let b = |on: bool| if on { "1" } else { "0" };
         let text = format!(
-            "line={}\nauto_open={}\nmode={}\nv8={}\nv8bis={}\nnumber={}\nerror_control={}\ncompression={}\npcm_upstream={}\nauto_answer={}\ndrive={}\nsound={}\noutput={}\ninput={}\nvolume={}\nfax_sound={}\nrecord={}\ninit={}\nfax_ident={}\nfax_fine={}\nfax_tone={}\nfax_ecm={}\nfax_v34={}\nfont={}\n",
+            "line={}\nauto_open={}\nmode={}\nv8={}\nv8bis={}\nnumber={}\nerror_control={}\ncompression={}\npcm_upstream={}\nauto_answer={}\ndrive={}\nsound={}\noutput={}\ninput={}\nvolume={}\nfax_sound={}\nrecord={}\ninit={}\nfax_ident={}\nfax_fine={}\nfax_tone={}\nfax_ecm={}\nfax_v34={}\nfax_t38={}\nfont={}\n",
             self.line,
             b(self.auto_open),
             self.mode,
@@ -171,6 +176,7 @@ impl Settings {
             self.fax_tone.name(),
             b(self.fax_ecm),
             b(self.fax_v34),
+            b(self.fax_t38),
             self.font
         );
         let _ = std::fs::write(path(), text);

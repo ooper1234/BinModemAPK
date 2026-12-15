@@ -37,6 +37,13 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
                 ui.add(egui::TextEdit::singleline(&mut app.settings.fax_ident).hint_text("+1 555 0100").desired_width(f32::INFINITY).margin(egui::Margin::symmetric(10, 9)));
                 switch(ui, "Error correction (ECM)", &mut app.settings.fax_ecm);
                 switch(ui, "V.34 fax (Super G3)", &mut app.settings.fax_v34);
+                let was = app.settings.fax_t38;
+                switch(ui, "Fax over T.38", &mut app.settings.fax_t38);
+                ui.label(RichText::new("T.38 is surer over the internet, but its pages go as data and make no sound. Off, a fax stays sound on the call, and can be heard.").small().color(TEXT_DIM));
+                if app.settings.fax_t38 != was && app.snap.line == crate::engine::LineKind::Sip {
+                    app.shared.send(Command::OpenSip(app.sip_account()));
+                    app.flash("Reconnecting with the new T.38 setting");
+                }
             });
             card(ui, "TERMINAL", |ui| {
                 let mut fit = app.settings.font == 0.0;
@@ -81,7 +88,7 @@ fn sip_card(app: &mut App, ui: &mut egui::Ui) {
             match crate::settings::save_account(a) {
                 Ok(()) => {
                     app.settings.line = "sip".to_owned();
-                    let account = app.account.clone();
+                    let account = app.sip_account();
                     app.shared.send(Command::OpenSip(account));
                     app.flash("Saved; connecting");
                 }
@@ -113,6 +120,7 @@ fn sound_card(app: &mut App, ui: &mut egui::Ui) {
             app.settings.fax_sound = fax.to_owned();
         }
         ui.label(RichText::new(match fax {
+            "on" if app.settings.fax_t38 => "The whole fax call is heard -- unless it goes over T.38, whose pages make no sound (Settings > Fax).",
             "on" => "The whole fax call is heard.",
             "off" => "Fax calls are not heard at all.",
             _ => "The handshake is heard; quiet once the pages start, as a fax machine does.",

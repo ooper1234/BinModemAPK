@@ -19,6 +19,10 @@ fn free_port() -> u16 {
 }
 
 fn account(me: u16, other: u16, name: &str) -> sip::Account {
+    account_t38(me, other, name, true)
+}
+
+fn account_t38(me: u16, other: u16, name: &str, t38: bool) -> sip::Account {
     sip::Account {
         name: name.to_owned(),
         registrar: format!("127.0.0.1:{other}"),
@@ -27,6 +31,7 @@ fn account(me: u16, other: u16, name: &str) -> sip::Account {
         password: "unused".to_owned(),
         register: false,
         local_port: me,
+        t38,
         ..sip::Account::default()
     }
 }
@@ -209,4 +214,41 @@ fn the_call_setup_commands_are_all_taken() {
     assert!(!said.contains("ERROR"), "{said}");
     assert_eq!(said.matches("OK").count(), lines.len(), "{said}");
     assert!(said.contains("+MS: V34,0"), "the last +MS should stand: {said}");
+}
+
+/// T.38 off at both ends and the fax heard whole: the page goes as sound on
+/// the call, and the speaker is given it while it goes.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "two modems in real time: run it with --release")]
+fn a_fax_without_t38_is_heard_while_its_page_goes() {
+    use binmodem::engine::FaxSound;
+    let (h, c) = (free_port(), free_port());
+    let mut host = End::new(account_t38(h, c, "host", false));
+    let mut caller = End::new(account_t38(c, h, "caller", false));
+    std::thread::sleep(Duration::from_millis(500));
+    caller.shared.send(Command::FaxSound(FaxSound::On));
+    let lines: Vec<Vec<bool>> = (0..300).map(|y| (0..fax::page::WIDTH).map(|x| (x / 40 + y / 40) % 2 == 0).collect()).collect();
+    let page = fax::page::Page { lines, resolution: fax::page::Resolution::Standard };
+    caller.shared.send(Command::FaxPages { pages: vec![page], pictures: Vec::new(), ident: "CALLER".into(), ecm: true, v34: false });
+    host.shared.send(Command::FaxPages { pages: Vec::new(), pictures: Vec::new(), ident: "HOST".into(), ecm: true, v34: false });
+    host.shared.send(Command::Commands(vec!["AT+FCLASS=1".into()]));
+    host.shared.send(Command::AutoAnswer(true));
+    caller.shared.send(Command::Commands(vec!["AT+FCLASS=1".into(), "ATD5551234".into()]));
+    let (mut got, mut loudest_page, mut t38) = (Vec::new(), -200.0f32, false);
+    let until = Instant::now() + Duration::from_secs(120);
+    while Instant::now() < until && got.is_empty() {
+        std::thread::sleep(Duration::from_millis(100));
+        host.poll();
+        caller.poll();
+        let snap = caller.shared.snapshot();
+        t38 |= snap.t38;
+        if snap.fax.as_ref().is_some_and(|f| f.phase.contains("sending the page")) {
+            loudest_page = loudest_page.max(snap.heard_db);
+        }
+        got.extend(host.shared.take_received());
+    }
+    assert!(!got.is_empty(), "no page arrived\n{}", caller.notes.join("\n"));
+    assert!(!t38, "the call went to T.38 with T.38 off");
+    assert!(loudest_page > -30.0, "the page went at {loudest_page:.1} dBFS to the speaker");
+    eprintln!("the page was heard at {loudest_page:.1} dBFS");
 }

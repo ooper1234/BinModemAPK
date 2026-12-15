@@ -155,13 +155,18 @@ impl App {
         self.page = page;
     }
 
+    /// The SIP account as the line opens it: T.38 as the setting says.
+    fn sip_account(&self) -> sip::Account {
+        sip::Account { t38: self.settings.fax_t38, ..self.account.clone() }
+    }
+
     fn open_line(&self) {
         match self.settings.line.as_str() {
             "card" => self.shared.send(Command::OpenSoundCard {
                 input: (!self.settings.input.is_empty()).then(|| self.settings.input.clone()),
                 output: (!self.settings.output.is_empty()).then(|| self.settings.output.clone()),
             }),
-            _ if !self.account.registrar.trim().is_empty() => self.shared.send(Command::OpenSip(self.account.clone())),
+            _ if !self.account.registrar.trim().is_empty() => self.shared.send(Command::OpenSip(self.sip_account())),
             _ => {}
         }
     }
@@ -343,6 +348,9 @@ impl App {
                 };
                 ui.label(RichText::new(line).small().color(c));
                 dot(ui, c);
+                if s.t38 {
+                    ui.label(RichText::new("T.38").small().color(ACCENT));
+                }
                 if s.fax_quiet {
                     ui.label(RichText::new("fax: silent").small().color(TEXT_DIM));
                 }

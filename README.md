@@ -43,7 +43,9 @@ and rates, and whether the line is up.
   the handshake until the pages start, or none -- the sound-card line's input,
   a test tone), recording
   calls (stereo WAV), the drive level, extra AT commands, the fax machine's
-  name, ECM and V.34 fax, and the terminal's font.
+  name, ECM, V.34 fax and T.38 (surer over the internet, but its pages go as
+  data and make no sound: off, a fax stays sound on the call and can be
+  heard), and the terminal's font.
 
 Modes: V.92, V.90, V.91, V.34, x2, K56flex, V.32bis, V.32, V.22bis, V.23,
 V.21, Bell 212A, Bell 103, Bell 202, HST, V.33 and V.ARC (as BinModem has
