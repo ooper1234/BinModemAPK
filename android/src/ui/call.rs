@@ -211,7 +211,7 @@ fn scopes_card(app: &mut App, ui: &mut egui::Ui) {
         if app.snap.points.len() > 8 {
             ui.add_space(6.0);
             ui.label(RichText::new(format!("Constellation, {} symbols", app.snap.points.len())).small().color(TEXT_DIM));
-            scatter(ui, &app.snap.points);
+            scatter(app, ui);
         }
     });
 }
@@ -306,22 +306,62 @@ fn oscilloscope(ui: &mut egui::Ui, wave: &[f32]) {
     p.add(egui::Shape::line(pts, egui::Stroke::new(1.5, ACCENT)));
 }
 
-/// The receiver's decisions, a dot a symbol, the newest brightest.
-fn scatter(ui: &mut egui::Ui, points: &[(f32, f32)]) {
-    let side = ui.available_width().min(300.0);
-    ui.vertical_centered(|ui| {
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
-        let p = ui.painter_at(rect);
-        p.rect_filled(rect, 12.0, Color32::from_rgb(12, 14, 18));
-        p.line_segment([rect.center_top(), rect.center_bottom()], egui::Stroke::new(1.0, LINE));
-        p.line_segment([rect.left_center(), rect.right_center()], egui::Stroke::new(1.0, LINE));
-        let peak = points.iter().map(|(i, q)| i.abs().max(q.abs())).fold(0.0f32, f32::max).max(1e-3) * 1.08;
-        let n = points.len();
-        for (k, (i, q)) in points.iter().enumerate() {
-            let x = rect.center().x + i / peak * rect.width() / 2.0;
-            let y = rect.center().y - q / peak * rect.height() / 2.0;
-            let a = 0.3 + 0.7 * k as f32 / n as f32;
-            p.circle_filled(egui::pos2(x, y), 1.6, GOOD.gamma_multiply(a));
+/// The constellation's picture, pixels on a side.
+const SCATTER_PX: usize = 320;
+
+/// The receiver's decisions, a dot a symbol: drawn into a picture, each
+/// pixel as bright as the symbols that fell on it, so that 16384 of them cost
+/// a texture and not 16384 shapes a frame -- and where they bunch shows.
+fn scatter(app: &mut App, ui: &mut egui::Ui) {
+    let points = &app.snap.points;
+    let peak = points.iter().map(|(i, q)| i.abs().max(q.abs())).fold(0.0f32, f32::max).max(1e-3) * 1.08;
+    let mut hits = vec![0u16; SCATTER_PX * SCATTER_PX];
+    let half = SCATTER_PX as f32 / 2.0;
+    for (i, q) in points {
+        let x = (half + i / peak * half) as isize;
+        let y = (half - q / peak * half) as isize;
+        // A dot of two by two pixels.
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let (px, py) = (x + dx, y + dy);
+            if (0..SCATTER_PX as isize).contains(&px) && (0..SCATTER_PX as isize).contains(&py) {
+                let h = &mut hits[py as usize * SCATTER_PX + px as usize];
+                *h = h.saturating_add(1);
+            }
         }
-    });
+    }
+    let bg = Color32::from_rgb(12, 14, 18);
+    let axis = Color32::from_rgb(40, 46, 58);
+    let most = f32::from(hits.iter().copied().max().unwrap_or(1).max(1)).ln_1p();
+    let pixels: Vec<Color32> = hits
+        .iter()
+        .enumerate()
+        .map(|(k, &h)| {
+            if h == 0 {
+                let (x, y) = (k % SCATTER_PX, k / SCATTER_PX);
+                return if x == SCATTER_PX / 2 || y == SCATTER_PX / 2 { axis } else { bg };
+            }
+            // Dim green for a stray symbol, through bright green to white
+            // where many land.
+            let t = (f32::from(h).ln_1p() / most).clamp(0.0, 1.0);
+            let lerp = |a: f32, b: f32, t: f32| (a + (b - a) * t) as u8;
+            if t < 0.6 {
+                let u = 0.35 + t / 0.6 * 0.65;
+                Color32::from_rgb(lerp(0.0, 74.0, u), lerp(0.0, 222.0, u), lerp(0.0, 128.0, u))
+            } else {
+                let u = (t - 0.6) / 0.4;
+                Color32::from_rgb(lerp(74.0, 240.0, u), lerp(222.0, 255.0, u), lerp(128.0, 240.0, u))
+            }
+        })
+        .collect();
+    let image = egui::ColorImage { size: [SCATTER_PX, SCATTER_PX], pixels, source_size: egui::vec2(SCATTER_PX as f32, SCATTER_PX as f32) };
+    match &mut app.scatter_texture {
+        Some(t) => t.set(image, egui::TextureOptions::NEAREST),
+        None => app.scatter_texture = Some(ui.ctx().load_texture("scatter", image, egui::TextureOptions::NEAREST)),
+    }
+    let side = ui.available_width().min(320.0);
+    if let Some(t) = &app.scatter_texture {
+        ui.vertical_centered(|ui| {
+            ui.add(egui::Image::new(t).fit_to_exact_size(egui::vec2(side, side)).corner_radius(12.0));
+        });
+    }
 }

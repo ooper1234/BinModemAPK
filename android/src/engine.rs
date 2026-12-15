@@ -167,7 +167,7 @@ impl Shared {
 }
 
 /// Symbols kept for the constellation scatter.
-pub const POINTS: usize = 2048;
+pub const POINTS: usize = 16_384;
 /// Samples kept for the oscilloscope: 20 ms.
 pub const WAVE: usize = 320;
 
@@ -266,6 +266,9 @@ struct Engine {
     monitor: Option<line::Monitor>,
     /// The output the call plays through; None for the default.
     monitor_device: Option<String>,
+    /// The test tone still to play, and when it was last fed to the sink.
+    tone: VecDeque<f32>,
+    tone_fed: Instant,
     recording: Option<Recording>,
     level: f32,
     points: VecDeque<(f32, f32)>,
@@ -299,6 +302,8 @@ impl Engine {
             sink: Arc::new(line::AudioSink::new((FS * 0.25) as usize)),
             monitor: None,
             monitor_device: None,
+            tone: VecDeque::new(),
+            tone_fed: Instant::now(),
             recording: None,
             level: -120.0,
             points: VecDeque::new(),
@@ -317,6 +322,7 @@ impl Engine {
             self.type_pending();
             let stepped = self.step_line();
             self.drain();
+            self.feed_tone();
             if self.last_snapshot.elapsed() >= Duration::from_millis(50) {
                 self.publish();
             }
@@ -395,12 +401,16 @@ impl Engine {
                             0.3 * fade * ((std::f32::consts::TAU * 440.0 * t).sin() + (std::f32::consts::TAU * 480.0 * t).sin()) / 2.0
                         })
                         .collect();
-                    self.sink.push(&tone);
+                    // Fed a little at a time (see `feed_tone`): the sink holds a
+                    // quarter second, and a second pushed at once lost the rest.
+                    self.tone.extend(tone);
+                    self.tone_fed = Instant::now();
                 }
                 Command::Sound { on, device } => {
                     self.monitor_device = device;
                     // A device chosen anew: the monitor is opened again on it.
                     self.monitor = None;
+                    self.sink.set_enabled(false);
                     if on {
                         self.open_monitor();
                     }
@@ -435,9 +445,29 @@ impl Engine {
         }
     }
 
+    /// The test tone into the sink at the rate it plays, a little ahead.
+    fn feed_tone(&mut self) {
+        if self.tone.is_empty() {
+            return;
+        }
+        let due = (self.tone_fed.elapsed().as_secs_f64() * FS) as usize;
+        // On the first feed, a cushion to start playing from.
+        let n = if self.tone.len() == FS as usize { (FS * 0.15) as usize } else { due };
+        if n == 0 {
+            return;
+        }
+        self.tone_fed = Instant::now();
+        let chunk: Vec<f32> = self.tone.drain(..n.min(self.tone.len())).collect();
+        self.sink.push(&chunk);
+    }
+
     fn open_monitor(&mut self) {
+        // The sink starts switched off and drops everything pushed to it
+        // until it is switched on: without this the speaker played silence.
+        self.sink.set_enabled(true);
         match line::listen(Arc::clone(&self.sink), self.monitor_device.as_deref(), FS) {
             Ok(m) => {
+                self.shared.note(format!("sound: playing through {}", self.monitor_device.as_deref().unwrap_or("the phone's default output")));
                 if let Err(e) = m.play() {
                     self.shared.note(format!("sound: {e}"));
                 }

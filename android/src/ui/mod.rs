@@ -105,6 +105,8 @@ pub struct App {
     waterfall: std::collections::VecDeque<Vec<f32>>,
     waterfall_texture: Option<egui::TextureHandle>,
     waterfall_dirty: bool,
+    /// The constellation's picture.
+    scatter_texture: Option<egui::TextureHandle>,
 }
 
 impl App {
@@ -136,6 +138,7 @@ impl App {
             waterfall: std::collections::VecDeque::new(),
             waterfall_texture: None,
             waterfall_dirty: false,
+            scatter_texture: None,
         };
         app.shared.send(Command::Drive(app.settings.drive));
         app.shared.send(Command::PcmUpstream(app.settings.pcm_upstream));

@@ -21,8 +21,8 @@ and rates, and whether the line is up.
   modulation, the rates each way, error control and compression, the time
   and the received level. With the line open, **Scopes**: the spectrum and a
   spectrogram (0 to 4 kHz, the last five seconds), an oscilloscope of the last
-  20 ms, and the receiver's constellation, a dot for each of the last 2048
-  symbols. A **V.8** key beside the mode: off, the call is that mode alone.
+  20 ms, and the receiver's constellation: the last 16384 symbols, each pixel
+  as bright as the symbols that fell on it. A **V.8** key beside the mode: off, the call is that mode alone.
 - **Terminal**: what the modem says, through a terminal emulator (ANSI
   colours, 80 columns fitted to the screen), and what you type: AT commands,
   or a board's menus once connected. A row of keys a phone keyboard lacks
