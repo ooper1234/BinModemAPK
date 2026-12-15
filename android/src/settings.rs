@@ -34,6 +34,11 @@ pub struct Settings {
     pub auto_open: bool,
     /// The `+MS` carrier, e.g. "V92".
     pub mode: String,
+    /// V.8: negotiate the modulation with the far end (`+MS` automode).
+    /// Off is the chosen mode and nothing else.
+    pub v8: bool,
+    /// V.8 bis in front of V.8 (`+A8E`'s `<v8b>`).
+    pub v8bis: bool,
     pub number: String,
     pub error_control: bool,
     pub compression: bool,
@@ -44,6 +49,12 @@ pub struct Settings {
     /// How hard the modem drives the line, 0 to 1.
     pub drive: f32,
     pub sound: bool,
+    /// The output the call plays through, and the sound-card line's
+    /// devices; empty for the phone's default.
+    pub output: String,
+    pub input: String,
+    /// How loud the call plays, 0 to 1.
+    pub volume: f32,
     pub record: bool,
     /// AT commands sent before each call, after `+MS`.
     pub init: String,
@@ -62,6 +73,8 @@ impl Default for Settings {
             line: "sip".to_owned(),
             auto_open: true,
             mode: "V92".to_owned(),
+            v8: true,
+            v8bis: false,
             number: String::new(),
             error_control: true,
             compression: true,
@@ -69,6 +82,9 @@ impl Default for Settings {
             auto_answer: false,
             drive: 0.1,
             sound: true,
+            output: String::new(),
+            input: String::new(),
+            volume: 0.5,
             record: false,
             init: String::new(),
             fax_ident: String::new(),
@@ -98,6 +114,8 @@ impl Settings {
                 "line" => s.line = v.to_owned(),
                 "auto_open" => s.auto_open = on,
                 "mode" => s.mode = v.to_owned(),
+                "v8" => s.v8 = on,
+                "v8bis" => s.v8bis = on,
                 "number" => s.number = v.to_owned(),
                 "error_control" => s.error_control = on,
                 "compression" => s.compression = on,
@@ -105,6 +123,9 @@ impl Settings {
                 "auto_answer" => s.auto_answer = on,
                 "drive" => s.drive = v.parse().unwrap_or(s.drive),
                 "sound" => s.sound = on,
+                "output" => s.output = v.to_owned(),
+                "input" => s.input = v.to_owned(),
+                "volume" => s.volume = v.parse().unwrap_or(s.volume),
                 "record" => s.record = on,
                 "init" => s.init = v.to_owned(),
                 "fax_ident" => s.fax_ident = v.to_owned(),
@@ -122,10 +143,12 @@ impl Settings {
     pub fn save(&self) {
         let b = |on: bool| if on { "1" } else { "0" };
         let text = format!(
-            "line={}\nauto_open={}\nmode={}\nnumber={}\nerror_control={}\ncompression={}\npcm_upstream={}\nauto_answer={}\ndrive={}\nsound={}\nrecord={}\ninit={}\nfax_ident={}\nfax_fine={}\nfax_tone={}\nfax_ecm={}\nfax_v34={}\nfont={}\n",
+            "line={}\nauto_open={}\nmode={}\nv8={}\nv8bis={}\nnumber={}\nerror_control={}\ncompression={}\npcm_upstream={}\nauto_answer={}\ndrive={}\nsound={}\noutput={}\ninput={}\nvolume={}\nrecord={}\ninit={}\nfax_ident={}\nfax_fine={}\nfax_tone={}\nfax_ecm={}\nfax_v34={}\nfont={}\n",
             self.line,
             b(self.auto_open),
             self.mode,
+            b(self.v8),
+            b(self.v8bis),
             self.number,
             b(self.error_control),
             b(self.compression),
@@ -133,6 +156,9 @@ impl Settings {
             b(self.auto_answer),
             self.drive,
             b(self.sound),
+            self.output,
+            self.input,
+            self.volume,
             b(self.record),
             self.init,
             self.fax_ident,
@@ -151,7 +177,11 @@ impl Settings {
 
     /// The AT commands that set the modem up for the next call.
     pub fn call_setup(&self) -> Vec<String> {
-        let mut lines = vec![format!("AT+FCLASS=0;+MS={}", self.mode)];
+        // +MS's second value is V.8 (automode); +A8E's fourth is V.8 bis.
+        let mut lines = vec![
+            format!("AT+FCLASS=0;+MS={},{}", self.mode, u8::from(self.v8)),
+            format!("AT+A8E=,,,{}", u8::from(self.v8bis && self.v8)),
+        ];
         // \N3: V.42, with MNP and then none as fallbacks; \N0: none.
         // %C1: compression where error control is up; %C0: none.
         lines.push(format!(

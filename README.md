@@ -18,8 +18,11 @@ and rates, and whether the line is up.
 - **Call**: open the line (a SIP account, or the phone's own microphone and
   speaker), type a number, pick the mode, and Call, Answer or Hang up. An
   incoming SIP call shows a banner with Answer and Decline. During a call: the
-  modulation, the rates each way, error control and compression, the time,
-  the received level and the receiver's constellation.
+  modulation, the rates each way, error control and compression, the time
+  and the received level. With the line open, **Scopes**: the spectrum and a
+  spectrogram (0 to 4 kHz, the last five seconds), an oscilloscope of the last
+  20 ms, and the receiver's constellation, a dot for each of the last 2048
+  symbols. A **V.8** key beside the mode: off, the call is that mode alone.
 - **Terminal**: what the modem says, through a terminal emulator (ANSI
   colours, 80 columns fitted to the screen), and what you type: AT commands,
   or a board's menus once connected. A row of keys a phone keyboard lacks
@@ -33,8 +36,10 @@ and rates, and whether the line is up.
   and can be saved as PNG.
 - **Log**: every step of the line and the call, timed, with Copy all: what to
   read when a call does not go through.
-- **Settings**: the SIP account, the line, error control and compression,
-  V.92 PCM upstream, answering automatically, hearing the call, recording
+- **Settings**: the SIP account, the line, V.8 and V.8 bis, error control
+  and compression,
+  V.92 PCM upstream, answering automatically, sound (hearing the call, the
+  output device and its volume, the sound-card line's input, a test tone), recording
   calls (stereo WAV), the drive level, extra AT commands, the fax machine's
   name, ECM and V.34 fax, and the terminal's font.
 

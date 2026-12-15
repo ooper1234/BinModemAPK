@@ -19,17 +19,19 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
             });
             sip_card(app, ui);
             card(ui, "MODEM", |ui| {
+                switch(ui, "V.8 (negotiate the mode)", &mut app.settings.v8);
+                switch(ui, "V.8 bis before V.8", &mut app.settings.v8bis);
                 switch(ui, "Error control (V.42, MNP)", &mut app.settings.error_control);
                 switch(ui, "Compression (V.42bis, V.44)", &mut app.settings.compression);
                 switch(ui, "V.92 PCM upstream", &mut app.settings.pcm_upstream);
                 switch(ui, "Answer calls automatically", &mut app.settings.auto_answer);
-                switch(ui, "Hear the call", &mut app.settings.sound);
                 switch(ui, "Record calls", &mut app.settings.record);
                 ui.label(RichText::new("Drive level").small().color(TEXT_DIM));
                 ui.add(egui::Slider::new(&mut app.settings.drive, 0.02..=1.0).logarithmic(true).custom_formatter(|v, _| format!("{:.0} dB", 20.0 * v.log10())));
                 ui.label(RichText::new("Extra AT commands before each call").small().color(TEXT_DIM));
                 ui.add(egui::TextEdit::singleline(&mut app.settings.init).hint_text("e.g. ATS7=90").desired_width(f32::INFINITY).margin(egui::Margin::symmetric(10, 9)));
             });
+            sound_card(app, ui);
             card(ui, "FAX", |ui| {
                 ui.label(RichText::new("This machine's name (TSI/CSI)").small().color(TEXT_DIM));
                 ui.add(egui::TextEdit::singleline(&mut app.settings.fax_ident).hint_text("+1 555 0100").desired_width(f32::INFINITY).margin(egui::Margin::symmetric(10, 9)));
@@ -87,6 +89,48 @@ fn sip_card(app: &mut App, ui: &mut egui::Ui) {
             }
         }
     });
+}
+
+/// Where the call is heard, and the sound-card line's devices.
+fn sound_card(app: &mut App, ui: &mut egui::Ui) {
+    if app.devices.is_none() {
+        app.devices = Some((line::output_devices(), line::input_devices()));
+    }
+    card(ui, "SOUND", |ui| {
+        switch(ui, "Hear the call", &mut app.settings.sound);
+        let (outputs, inputs) = app.devices.clone().unwrap_or_default();
+        ui.label(RichText::new("Output").small().color(TEXT_DIM));
+        device_menu(ui, "output", &mut app.settings.output, &outputs);
+        ui.label(RichText::new("Volume").small().color(TEXT_DIM));
+        ui.add(egui::Slider::new(&mut app.settings.volume, 0.0..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+        ui.label(RichText::new("Input (the sound-card line)").small().color(TEXT_DIM));
+        device_menu(ui, "input", &mut app.settings.input, &inputs);
+        ui.label(RichText::new("The sound-card line opens on these the next time it connects.").small().color(TEXT_DIM));
+        let w = (ui.available_width() - 10.0) / 2.0;
+        ui.horizontal(|ui| {
+            if ui.add(egui::Button::new("\u{266A} Test sound").min_size(egui::vec2(w, 40.0))).clicked() {
+                app.shared.send(Command::TestTone);
+            }
+            if ui.add(egui::Button::new("Refresh").min_size(egui::vec2(w, 40.0))).clicked() {
+                app.devices = None;
+            }
+        });
+    });
+}
+
+/// A device by name, or the phone's default.
+fn device_menu(ui: &mut egui::Ui, id: &str, value: &mut String, names: &[String]) {
+    let shown = if value.is_empty() { "Phone default".to_owned() } else { value.clone() };
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(shown)
+        .width(ui.available_width())
+        .truncate()
+        .show_ui(ui, |ui| {
+            ui.selectable_value(value, String::new(), "Phone default");
+            for name in names {
+                ui.selectable_value(value, name.clone(), name);
+            }
+        });
 }
 
 fn field(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str, password: bool) {

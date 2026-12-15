@@ -105,6 +105,17 @@ fn a_data_call_between_two_engines_connects_and_carries_text() {
         e[0].said().contains("hello from the caller") && e[1].said().contains("hello from the host")
     });
     assert!(crossed, "host: {:?}\ncaller: {:?}", host.said(), caller.said());
+    // The scopes have something to draw: spectrogram rows, a waveform, and
+    // a scatter of symbols rather than one symbol many times.
+    let snap = caller.shared.snapshot();
+    let rows = caller.shared.take_spectrum();
+    assert!(!rows.is_empty() && rows[0].len() == binmodem::engine::BINS, "{} rows", rows.len());
+    assert_eq!(snap.wave.len(), binmodem::engine::WAVE);
+    let mut distinct = snap.points.clone();
+    distinct.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    distinct.dedup();
+    assert!(snap.points.len() > 1000 && distinct.len() > 100, "{} points, {} distinct", snap.points.len(), distinct.len());
+    eprintln!("scopes: {} rows, {} points ({} distinct), {} wave samples", rows.len(), snap.points.len(), distinct.len(), snap.wave.len());
     eprintln!("connected: {} {:?}/{:?}", snap.standard, snap.receive, snap.transmit);
 }
 
@@ -164,4 +175,29 @@ fn an_x2_call_between_two_engines_connects_on_x2() {
     let (standard, receive, _) = connects_on("X2");
     assert_eq!(standard, "x2");
     assert!(receive.is_some_and(|r| r >= 32_000), "{receive:?}");
+}
+
+/// The lines the app sends before a call: every one is taken, none is an
+/// ERROR -- V.8 on and off, V.8 bis, error control and compression.
+#[test]
+fn the_call_setup_commands_are_all_taken() {
+    let shared = Arc::new(Shared::default());
+    let thread = spawn(Arc::clone(&shared));
+    let lines = ["AT+FCLASS=0;+MS=V92,1", "AT+FCLASS=0;+MS=V34,0", "AT+A8E=,,,1", "AT+A8E=,,,0", "AT\\N3%C1", "AT\\N0%C0", "AT+MS?"];
+    shared.send(Command::Commands(lines.iter().map(|l| (*l).to_owned()).collect()));
+    let mut out = Vec::new();
+    let until = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(100));
+        out.extend(shared.take_terminal());
+        if String::from_utf8_lossy(&out).matches("OK").count() >= lines.len() {
+            break;
+        }
+    }
+    shared.quit();
+    let _ = thread.join();
+    let said = String::from_utf8_lossy(&out).into_owned();
+    assert!(!said.contains("ERROR"), "{said}");
+    assert_eq!(said.matches("OK").count(), lines.len(), "{said}");
+    assert!(said.contains("+MS: V34,0"), "the last +MS should stand: {said}");
 }

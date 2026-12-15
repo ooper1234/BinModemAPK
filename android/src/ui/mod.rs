@@ -96,7 +96,15 @@ pub struct App {
     viewing: Option<usize>,
     toast: Option<(String, std::time::Instant)>,
     was_recording: bool,
-    sound_sent: Option<bool>,
+    /// The sound settings last sent to the engine: on, output, volume.
+    sound_sent: Option<(bool, String)>,
+    volume_sent: Option<f32>,
+    /// The phone's sound devices, output and input, once looked for.
+    devices: Option<(Vec<String>, Vec<String>)>,
+    /// The spectrogram's rows, newest last, and its picture.
+    waterfall: std::collections::VecDeque<Vec<f32>>,
+    waterfall_texture: Option<egui::TextureHandle>,
+    waterfall_dirty: bool,
 }
 
 impl App {
@@ -123,6 +131,11 @@ impl App {
             toast: None,
             was_recording: false,
             sound_sent: None,
+            volume_sent: None,
+            devices: None,
+            waterfall: std::collections::VecDeque::new(),
+            waterfall_texture: None,
+            waterfall_dirty: false,
         };
         app.shared.send(Command::Drive(app.settings.drive));
         app.shared.send(Command::PcmUpstream(app.settings.pcm_upstream));
@@ -139,7 +152,10 @@ impl App {
 
     fn open_line(&self) {
         match self.settings.line.as_str() {
-            "card" => self.shared.send(Command::OpenSoundCard),
+            "card" => self.shared.send(Command::OpenSoundCard {
+                input: (!self.settings.input.is_empty()).then(|| self.settings.input.clone()),
+                output: (!self.settings.output.is_empty()).then(|| self.settings.output.clone()),
+            }),
             _ if !self.account.registrar.trim().is_empty() => self.shared.send(Command::OpenSip(self.account.clone())),
             _ => {}
         }
@@ -159,6 +175,14 @@ impl App {
             if !reply.is_empty() {
                 self.shared.send(Command::Type(reply));
             }
+        }
+        let rows = self.shared.take_spectrum();
+        if !rows.is_empty() {
+            self.waterfall.extend(rows);
+            while self.waterfall.len() > call::WATERFALL_ROWS {
+                self.waterfall.pop_front();
+            }
+            self.waterfall_dirty = true;
         }
         for note in self.shared.take_notes() {
             let t = self.started.elapsed().as_secs();
@@ -180,9 +204,15 @@ impl App {
             self.flash("A fax page arrived");
         }
         // Sound follows the setting; recording follows the call.
-        if self.sound_sent != Some(self.settings.sound) {
-            self.sound_sent = Some(self.settings.sound);
-            self.shared.send(Command::Sound(self.settings.sound));
+        let sound = (self.settings.sound, self.settings.output.clone());
+        if self.sound_sent.as_ref() != Some(&sound) {
+            let device = (!sound.1.is_empty()).then(|| sound.1.clone());
+            self.shared.send(Command::Sound { on: sound.0, device });
+            self.sound_sent = Some(sound);
+        }
+        if self.volume_sent != Some(self.settings.volume) {
+            self.volume_sent = Some(self.settings.volume);
+            self.shared.send(Command::Volume(self.settings.volume));
         }
         let in_call = self.snap.off_hook;
         if self.settings.record && in_call && !self.was_recording {
@@ -296,7 +326,7 @@ impl App {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (line, c) = match (&s.line, s.registered) {
+                let (line, c) = match (&s.line, s.registered || !self.account.register) {
                     (LineKind::Sip, true) => ("SIP", GOOD),
                     (LineKind::Sip, false) => ("SIP \u{2026}", WARN),
                     (LineKind::SoundCard, _) => ("Sound", GOOD),
