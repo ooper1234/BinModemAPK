@@ -99,6 +99,7 @@ pub struct App {
     /// The sound settings last sent to the engine: on, output, volume.
     sound_sent: Option<(bool, String)>,
     volume_sent: Option<f32>,
+    fax_sound_sent: Option<String>,
     /// The phone's sound devices, output and input, once looked for.
     devices: Option<(Vec<String>, Vec<String>)>,
     /// The spectrogram's rows, newest last, and its picture.
@@ -134,6 +135,7 @@ impl App {
             was_recording: false,
             sound_sent: None,
             volume_sent: None,
+            fax_sound_sent: None,
             devices: None,
             waterfall: std::collections::VecDeque::new(),
             waterfall_texture: None,
@@ -212,6 +214,10 @@ impl App {
             let device = (!sound.1.is_empty()).then(|| sound.1.clone());
             self.shared.send(Command::Sound { on: sound.0, device });
             self.sound_sent = Some(sound);
+        }
+        if self.fax_sound_sent.as_deref() != Some(self.settings.fax_sound.as_str()) {
+            self.fax_sound_sent = Some(self.settings.fax_sound.clone());
+            self.shared.send(Command::FaxSound(self.settings.fax_sound()));
         }
         if self.volume_sent != Some(self.settings.volume) {
             self.volume_sent = Some(self.settings.volume);
@@ -337,6 +343,9 @@ impl App {
                 };
                 ui.label(RichText::new(line).small().color(c));
                 dot(ui, c);
+                if s.fax_quiet {
+                    ui.label(RichText::new("fax: silent").small().color(TEXT_DIM));
+                }
                 if let Some(secs) = s.recording {
                     ui.label(RichText::new(format!("\u{25CF} {secs:.0}s")).small().color(BAD));
                 }

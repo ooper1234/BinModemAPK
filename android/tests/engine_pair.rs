@@ -134,12 +134,21 @@ fn a_fax_between_two_engines_delivers_its_page() {
     caller.shared.send(Command::Commands(vec!["AT+FCLASS=1".into(), "ATD5551234".into()]));
     let mut got = Vec::new();
     let until = Instant::now() + Duration::from_secs(120);
+    // The default fax sound: the handshake heard, quiet once the page goes.
+    let (mut heard_handshake, mut quiet_for_page) = (false, false);
     while Instant::now() < until && got.is_empty() {
         std::thread::sleep(Duration::from_millis(100));
         host.poll();
         caller.poll();
+        let snap = caller.shared.snapshot();
+        if let Some(f) = &snap.fax {
+            // Before the page, the call is heard.
+            heard_handshake |= !snap.fax_quiet && !f.phase.contains("page");
+            quiet_for_page |= snap.fax_quiet && f.phase.contains("page");
+        }
         got.extend(host.shared.take_received());
     }
+    assert!(heard_handshake && quiet_for_page, "handshake heard: {heard_handshake}, quiet for the page: {quiet_for_page}");
     assert!(!got.is_empty(), "no page arrived\nhost: {}\ncaller: {}", host.notes.join("\n"), caller.notes.join("\n"));
     match &got[0] {
         Received::Page(p) => assert!(p.lines.len() > 250, "{} lines", p.lines.len()),

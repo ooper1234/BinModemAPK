@@ -103,6 +103,20 @@ fn sound_card(app: &mut App, ui: &mut egui::Ui) {
         device_menu(ui, "output", &mut app.settings.output, &outputs);
         ui.label(RichText::new("Volume").small().color(TEXT_DIM));
         ui.add(egui::Slider::new(&mut app.settings.volume, 0.0..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+        ui.label(RichText::new("Fax calls").small().color(TEXT_DIM));
+        let mut fax: &str = match app.settings.fax_sound.as_str() {
+            "on" => "on",
+            "off" => "off",
+            _ => "pages",
+        };
+        if segments(ui, &mut fax, &[("on", "Hear all"), ("pages", "Until pages"), ("off", "Silent")]) {
+            app.settings.fax_sound = fax.to_owned();
+        }
+        ui.label(RichText::new(match fax {
+            "on" => "The whole fax call is heard.",
+            "off" => "Fax calls are not heard at all.",
+            _ => "The handshake is heard; quiet once the pages start, as a fax machine does.",
+        }).small().color(TEXT_DIM));
         ui.label(RichText::new("Input (the sound-card line)").small().color(TEXT_DIM));
         device_menu(ui, "input", &mut app.settings.input, &inputs);
         ui.label(RichText::new("The sound-card line opens on these the next time it connects.").small().color(TEXT_DIM));

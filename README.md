@@ -39,7 +39,9 @@ and rates, and whether the line is up.
 - **Settings**: the SIP account, the line, V.8 and V.8 bis, error control
   and compression,
   V.92 PCM upstream, answering automatically, sound (hearing the call, the
-  output device and its volume, the sound-card line's input, a test tone), recording
+  output device and its volume, what is heard of a fax call -- all of it,
+  the handshake until the pages start, or none -- the sound-card line's input,
+  a test tone), recording
   calls (stereo WAV), the drive level, extra AT commands, the fax machine's
   name, ECM and V.34 fax, and the terminal's font.
 

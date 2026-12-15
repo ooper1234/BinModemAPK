@@ -39,6 +39,8 @@ pub enum Command {
     Sound { on: bool, device: Option<String> },
     /// How loud the call plays, 0 to 1.
     Volume(f32),
+    /// What is heard of a fax call.
+    FaxSound(FaxSound),
     /// A second of tone through the output, to hear which one it is.
     TestTone,
     /// Keep the call as a stereo WAV in this folder, or stop.
@@ -48,6 +50,20 @@ pub enum Command {
     AutoAnswer(bool),
     /// Ask a V.92 server for PCM upstream as well as down.
     PcmUpstream(bool),
+}
+
+/// What is heard of a fax call, as a fax machine's speaker setting has it
+/// (Hayes ATM2, ATM1, ATM0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FaxSound {
+    /// All of it.
+    On,
+    /// The handshake, and then quiet once the first page goes (T.30 phase
+    /// C) until the call ends.
+    #[default]
+    UntilPages,
+    /// None of it.
+    Off,
 }
 
 /// What the line is.
@@ -92,6 +108,8 @@ pub struct Snapshot {
     pub wave: Vec<f32>,
     pub fax: Option<FaxProgress>,
     pub fax_class: bool,
+    /// The speaker is quiet for a fax call (see [`FaxSound`]).
+    pub fax_quiet: bool,
     /// Seconds kept so far, while recording.
     pub recording: Option<f64>,
 }
@@ -266,6 +284,10 @@ struct Engine {
     monitor: Option<line::Monitor>,
     /// The output the call plays through; None for the default.
     monitor_device: Option<String>,
+    fax_sound: FaxSound,
+    /// This fax call has reached its pages.
+    fax_paged: bool,
+    fax_quiet: bool,
     /// The test tone still to play, and when it was last fed to the sink.
     tone: VecDeque<f32>,
     tone_fed: Instant,
@@ -303,6 +325,9 @@ impl Engine {
             monitor: None,
             monitor_device: None,
             tone: VecDeque::new(),
+            fax_sound: FaxSound::default(),
+            fax_paged: false,
+            fax_quiet: false,
             tone_fed: Instant::now(),
             recording: None,
             level: -120.0,
@@ -389,6 +414,7 @@ impl Engine {
                 }
                 Command::Drive(d) => self.drive = d.clamp(0.01, 1.0),
                 Command::Volume(v) => self.sink.set_volume(v.clamp(0.0, 1.0)),
+                Command::FaxSound(f) => self.fax_sound = f,
                 Command::TestTone => {
                     if self.monitor.is_none() {
                         self.open_monitor();
@@ -627,7 +653,29 @@ impl Engine {
             Line::None => {}
         }
 
-        if self.monitor.is_some() {
+        // A fax call is heard as the setting says: all of it, its handshake
+        // alone, or none of it. What is not heard is silence, so the speaker
+        // keeps its pace and the call picks up again cleanly after it.
+        let fax_quiet = match self.modem.fax_call() {
+            Some(f) => {
+                if f.phase().letter() >= 'C' {
+                    self.fax_paged = true;
+                }
+                match self.fax_sound {
+                    FaxSound::On => false,
+                    FaxSound::UntilPages => self.fax_paged,
+                    FaxSound::Off => true,
+                }
+            }
+            None => {
+                self.fax_paged = false;
+                false
+            }
+        };
+        self.fax_quiet = fax_quiet;
+        if self.monitor.is_some() && fax_quiet {
+            self.sink.push(&vec![0.0; self.from_line.len()]);
+        } else if self.monitor.is_some() {
             let mixed: Vec<f32> = self.from_line.iter().zip(&self.to_line).map(|(a, b)| 0.5 * (a + b)).collect();
             self.sink.push(&mixed);
         }
@@ -706,6 +754,7 @@ impl Engine {
         s.points = self.points.iter().copied().collect();
         s.wave = self.wave.iter().copied().collect();
         s.fax_class = m.is_fax_class();
+        s.fax_quiet = self.fax_quiet && m.fax_call().is_some();
         s.fax = m.fax_call().map(|f| FaxProgress {
             phase: f.phase_name(),
             sending: matches!(f.role(), fax::call::Role::Caller),

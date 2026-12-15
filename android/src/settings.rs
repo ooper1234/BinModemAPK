@@ -55,6 +55,8 @@ pub struct Settings {
     pub input: String,
     /// How loud the call plays, 0 to 1.
     pub volume: f32,
+    /// What is heard of a fax call: "on", "pages" (until the pages) or "off".
+    pub fax_sound: String,
     pub record: bool,
     /// AT commands sent before each call, after `+MS`.
     pub init: String,
@@ -85,6 +87,7 @@ impl Default for Settings {
             output: String::new(),
             input: String::new(),
             volume: 0.5,
+            fax_sound: "pages".to_owned(),
             record: false,
             init: String::new(),
             fax_ident: String::new(),
@@ -126,6 +129,7 @@ impl Settings {
                 "output" => s.output = v.to_owned(),
                 "input" => s.input = v.to_owned(),
                 "volume" => s.volume = v.parse().unwrap_or(s.volume),
+                "fax_sound" => s.fax_sound = v.to_owned(),
                 "record" => s.record = on,
                 "init" => s.init = v.to_owned(),
                 "fax_ident" => s.fax_ident = v.to_owned(),
@@ -143,7 +147,7 @@ impl Settings {
     pub fn save(&self) {
         let b = |on: bool| if on { "1" } else { "0" };
         let text = format!(
-            "line={}\nauto_open={}\nmode={}\nv8={}\nv8bis={}\nnumber={}\nerror_control={}\ncompression={}\npcm_upstream={}\nauto_answer={}\ndrive={}\nsound={}\noutput={}\ninput={}\nvolume={}\nrecord={}\ninit={}\nfax_ident={}\nfax_fine={}\nfax_tone={}\nfax_ecm={}\nfax_v34={}\nfont={}\n",
+            "line={}\nauto_open={}\nmode={}\nv8={}\nv8bis={}\nnumber={}\nerror_control={}\ncompression={}\npcm_upstream={}\nauto_answer={}\ndrive={}\nsound={}\noutput={}\ninput={}\nvolume={}\nfax_sound={}\nrecord={}\ninit={}\nfax_ident={}\nfax_fine={}\nfax_tone={}\nfax_ecm={}\nfax_v34={}\nfont={}\n",
             self.line,
             b(self.auto_open),
             self.mode,
@@ -159,6 +163,7 @@ impl Settings {
             self.output,
             self.input,
             self.volume,
+            self.fax_sound,
             b(self.record),
             self.init,
             self.fax_ident,
@@ -193,6 +198,16 @@ impl Settings {
             lines.push(self.init.trim().to_owned());
         }
         lines
+    }
+}
+
+impl Settings {
+    pub fn fax_sound(&self) -> crate::engine::FaxSound {
+        match self.fax_sound.as_str() {
+            "on" => crate::engine::FaxSound::On,
+            "off" => crate::engine::FaxSound::Off,
+            _ => crate::engine::FaxSound::UntilPages,
+        }
     }
 }
 
