@@ -19,10 +19,19 @@ tc="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
 [ -f "$here/BinModem/Cargo.toml" ] || git -C "$here" submodule update --init --recursive
 
 # The modem is BinModem's as checked out (the submodule, upstream's own
-# code); the app's interface is android/src/ui, its own.
-if [ -n "$(git -C "$here/BinModem" status --porcelain --untracked-files=no)" ]; then
-    echo "warning: BinModem/ has local changes; they go into this build" >&2
-fi
+# code) with android/patches on top; the app's interface is android/src/ui,
+# its own. sportster-dil.patch: the DIL asked for in V.90/V.92 phase 3 is a
+# U.S. Robotics Sportster's (197 segments) instead of BinModem's own.
+patches=("$here/android/patches/sportster-dil.patch")
+for patch in "${patches[@]}"; do
+    if git -C "$here/BinModem" apply --reverse --check "$patch" 2>/dev/null; then
+        echo "$(basename "$patch") already applied"
+    else
+        git -C "$here/BinModem" apply "$patch" \
+            || { echo "$(basename "$patch") does not apply to BinModem/: start from a clean submodule" >&2; exit 1; }
+        echo "applied $(basename "$patch")"
+    fi
+done
 
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$tc/aarch64-linux-android$api-clang"
 export CC_aarch64_linux_android="$tc/aarch64-linux-android$api-clang"
