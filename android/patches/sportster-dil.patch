@@ -1,5 +1,5 @@
 diff --git a/crates/datapump/src/v90/analogue.rs b/crates/datapump/src/v90/analogue.rs
-index a9727e9..b935ca9 100644
+index a9727e9..8240e2b 100644
 --- a/crates/datapump/src/v90/analogue.rs
 +++ b/crates/datapump/src/v90/analogue.rs
 @@ -79,7 +79,16 @@ const R_MOVED: usize = 6;
@@ -38,7 +38,7 @@ index a9727e9..b935ca9 100644
              jd_gone: false,
              r_moved: 0,
              analysis: Analysis::new(),
-@@ -2310,6 +2323,15 @@ impl Modem {
+@@ -2310,6 +2323,18 @@ impl Modem {
              Heard::Lost if self.stage == Stage::Dil && self.dil_lost.is_none() => {
                  // What arrived just before the loss was noticed is held with
                  // the rest until it is known whether anything moved.
@@ -46,7 +46,10 @@ index a9727e9..b935ca9 100644
 +                // are not worth waiting a pass for, and its wrap from the
 +                // quietest codewords to the loudest is where the receiver
 +                // is most likely to lose its place.
-+                if self.dil_passes + 1 >= dil::PASSES && self.dil_left * DIL_ENOUGH_OF <= self.dil.len() {
++                if self.dil_passes + 1 >= dil::PASSES
++                    && self.dil_left.saturating_sub(self.dil_lead() + (dil::PASSES * self.dil.len()).saturating_sub(dil::played(&self.descriptor))) * DIL_ENOUGH_OF
++                        <= self.dil.len()
++                {
 +                    self.notes.push(format!("the DIL was lost {} symbols from its end: read as far as it went", self.dil_left));
 +                    self.finish_dil();
 +                    return;
@@ -54,7 +57,7 @@ index a9727e9..b935ca9 100644
                  self.dil_lost = Some(0);
              }
              // A slip, or something like one: the receiver holds its loops,
-@@ -2394,12 +2416,13 @@ impl Modem {
+@@ -2394,12 +2419,13 @@ impl Modem {
          self.rx.set_frame_offset((INTERVALS as u64 - first % INTERVALS as u64) % INTERVALS as u64);
          self.dil_read = vec![false; self.dil.len()];
          self.dil_left = self.dil.len();
@@ -69,7 +72,7 @@ index a9727e9..b935ca9 100644
          self.rx.expect_from(next, levels);
          for &(raw, value) in already {
              self.dil_symbol(raw, value);
-@@ -2509,6 +2532,15 @@ impl Modem {
+@@ -2509,6 +2535,15 @@ impl Modem {
                  self.dil_recent.pop_front();
              }
              self.dil_lost = Some(gathered + 1);
@@ -85,14 +88,15 @@ index a9727e9..b935ca9 100644
              if gathered + 1 >= DIL_FIRST_LOOK && (gathered + 1).is_multiple_of(DIL_LOOK_EVERY) {
                  self.find_dil();
              }
-@@ -2533,11 +2565,26 @@ impl Modem {
+@@ -2533,11 +2568,27 @@ impl Modem {
          }
          self.dil_read[at] = true;
          self.dil_left -= 1;
 +        // The last pass ends early by what it takes the answer to reach the
 +        // digital modem, so that the DIL stops there at the end of its last
 +        // pass: [`dil::PASSES`] of them heard, no more.
-+        if self.dil_passes + 1 >= dil::PASSES && self.dil_left > 0 && self.dil_left <= self.dil_lead() {
++        let short = (dil::PASSES * self.dil.len()).saturating_sub(dil::played(&self.descriptor));
++        if self.dil_passes + 1 >= dil::PASSES && self.dil_left > 0 && self.dil_left <= self.dil_lead() + short {
 +            self.dil_left = 0;
 +        }
          let (u, positive) = self.dil[at];
@@ -112,7 +116,7 @@ index a9727e9..b935ca9 100644
              self.finish_dil();
          }
      }
-@@ -2547,6 +2594,31 @@ impl Modem {
+@@ -2547,6 +2598,31 @@ impl Modem {
      /// better than any other. No move at all, if that fits: a route that
      /// robs a bit, or a burst of noise, spoils the reading without moving
      /// anything.
@@ -144,7 +148,7 @@ index a9727e9..b935ca9 100644
      fn find_dil(&mut self) {
          let window: Vec<(u64, f64)> = self.dil_recent.iter().skip(self.dil_recent.len().saturating_sub(DIL_SEARCH)).copied().collect();
          // (move, relative error) for each move whose signs agree.
-@@ -2588,7 +2660,7 @@ impl Modem {
+@@ -2588,7 +2664,7 @@ impl Modem {
              let offset = (self.rx.frame_offset() as i64 - moved).rem_euclid(INTERVALS as i64) as u64;
              self.rx.set_frame_offset(offset);
          }
@@ -154,10 +158,10 @@ index a9727e9..b935ca9 100644
          for (raw, value) in recent {
              self.count_dil(raw, value);
 diff --git a/crates/datapump/src/v90/dil.rs b/crates/datapump/src/v90/dil.rs
-index f8b8ec1..9410372 100644
+index f8b8ec1..cf16a9f 100644
 --- a/crates/datapump/src/v90/dil.rs
 +++ b/crates/datapump/src/v90/dil.rs
-@@ -109,6 +109,39 @@ pub const SLACK: f64 = 1.12;
+@@ -109,6 +109,60 @@ pub const SLACK: f64 = 1.12;
  /// codeword with an error that grows with what surrounds it, and in a random
  /// order that is a loud neighbour as often as not.
  pub fn design(law: Law, uinfo: u8) -> Descriptor {
@@ -168,9 +172,30 @@ index f8b8ec1..9410372 100644
 +    sportster()
 +}
 +
-+/// How many times the DIL plays before phase 4: the analogue modem reads
-+/// this many whole passes, pooling them, before it sends CPt.
-+pub const PASSES: usize = 3;
++/// How many times the DIL plays before phase 4: two and three quarters,
++/// to the nearest DIL-segment, since the digital modem ends it on one.
++pub const PLAYS: f64 = 2.75;
++
++/// Passes of the DIL the analogue modem reads, the last of them in part:
++/// [`PLAYS`] rounded up.
++pub const PASSES: usize = PLAYS.ceil() as usize;
++
++/// How many symbols of `d` the digital modem is to send before it stops:
++/// [`PLAYS`] passes, ended on the nearest DIL-segment boundary.
++pub fn played(d: &Descriptor) -> usize {
++    let len = d.len();
++    let whole = PLAYS.floor() as usize;
++    let want = ((PLAYS - whole as f64) * len as f64).round() as usize;
++    let mut at = 0usize;
++    for &u in &d.ucodes {
++        let next = at + d.segment_length(u);
++        if next.abs_diff(want) > at.abs_diff(want) {
++            break;
++        }
++        at = next;
++    }
++    whole * len + at
++}
 +
 +/// The Sportster's signs pattern, 66 bits.
 +const SPORTSTER_SIGNS: &str = "101101101010001010110100101011010010110101001011010100101101010010";
@@ -197,7 +222,7 @@ index f8b8ec1..9410372 100644
      // The sign pattern: scrambled ones, so positive and negative in about
      // equal numbers and no line in the spectrum for an echo canceller in the
      // network to take for a tone.
-@@ -540,7 +573,7 @@ mod tests {
+@@ -540,7 +594,7 @@ mod tests {
  
      #[test]
      fn our_dil_asks_for_every_codeword_in_six_frames_each() {
@@ -206,7 +231,7 @@ index f8b8ec1..9410372 100644
          // Every codeword once up to a third of full scale, bar UINFO, which
          // the references read.
          let mut ucodes = d.ucodes.clone();
-@@ -571,7 +604,7 @@ mod tests {
+@@ -571,7 +625,7 @@ mod tests {
      }
  
      fn analyse(noise: f64, rob: bool) -> Route {
@@ -216,7 +241,7 @@ index f8b8ec1..9410372 100644
          let mut x = 0x1234_5678_9abc_def0u64;
          for (n, (u, positive)) in d.symbols().enumerate() {
 diff --git a/crates/datapump/src/v92/analogue.rs b/crates/datapump/src/v92/analogue.rs
-index 75001b9..f9b7257 100644
+index 75001b9..2a5bb52 100644
 --- a/crates/datapump/src/v92/analogue.rs
 +++ b/crates/datapump/src/v92/analogue.rs
 @@ -111,6 +111,10 @@ pub const FS: f64 = 8000.0;
@@ -247,7 +272,7 @@ index 75001b9..f9b7257 100644
 +    /// the last pass's boundary: that many passes heard, no more.
 +    fn dil_wanted(&self) -> usize {
 +        let d = &self.settings.descriptor;
-+        let all = d.len() * crate::v90::dil::PASSES;
++        let all = crate::v90::dil::played(d);
 +        let segment = d.ucodes.last().map_or(0, |&u| d.segment_length(u));
 +        let lead = (self.settings.round_trip * 8000.0).round() as usize + DIL_ANSWER + segment / 2;
 +        all.saturating_sub(lead).max(d.len())
@@ -266,7 +291,7 @@ index 75001b9..f9b7257 100644
 +                    self.notes.push(format!(
 +                        "Jp' read, DIL of {} symbols, read {} times",
 +                        self.settings.descriptor.len(),
-+                        crate::v90::dil::PASSES
++                        crate::v90::dil::PLAYS
 +                    ));
                  }
              }
