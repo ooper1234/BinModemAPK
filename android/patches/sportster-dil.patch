@@ -1,5 +1,5 @@
 diff --git a/crates/datapump/src/v90/analogue.rs b/crates/datapump/src/v90/analogue.rs
-index a9727e9..0eeae27 100644
+index a9727e9..0459396 100644
 --- a/crates/datapump/src/v90/analogue.rs
 +++ b/crates/datapump/src/v90/analogue.rs
 @@ -79,7 +79,11 @@ const R_MOVED: usize = 6;
@@ -15,7 +15,25 @@ index a9727e9..0eeae27 100644
  const DIL_MOST_MOVED: i64 = 400;
  
  /// When to look for where the DIL went, and how often after that: a buffer
-@@ -2310,6 +2314,15 @@ impl Modem {
+@@ -1564,6 +1568,9 @@ pub struct Modem {
+     dil_interval: usize,
+     dil_read: Vec<bool>,
+     dil_left: usize,
++    /// Whole passes of the DIL read so far: [`dil::PASSES`] are read before
++    /// phase 4.
++    dil_passes: usize,
+     /// Symbols not yet counted, and since a slip was noticed, how many have
+     /// been gathered to find where the DIL went.
+     dil_recent: VecDeque<(u64, f64)>,
+@@ -1680,6 +1687,7 @@ impl Modem {
+             dil_moved: 0,
+             before_dil: VecDeque::new(),
+             dil_found_late: false,
++            dil_passes: 0,
+             jd_gone: false,
+             r_moved: 0,
+             analysis: Analysis::new(),
+@@ -2310,6 +2318,15 @@ impl Modem {
              Heard::Lost if self.stage == Stage::Dil && self.dil_lost.is_none() => {
                  // What arrived just before the loss was noticed is held with
                  // the rest until it is known whether anything moved.
@@ -23,7 +41,7 @@ index a9727e9..0eeae27 100644
 +                // are not worth waiting a pass for, and its wrap from the
 +                // quietest codewords to the loudest is where the receiver
 +                // is most likely to lose its place.
-+                if self.dil_left * DIL_ENOUGH_OF <= self.dil.len() {
++                if self.dil_passes + 1 >= dil::PASSES && self.dil_left * DIL_ENOUGH_OF <= self.dil.len() {
 +                    self.notes.push(format!("the DIL was lost {} symbols from its end: read as far as it went", self.dil_left));
 +                    self.finish_dil();
 +                    return;
@@ -31,11 +49,90 @@ index a9727e9..0eeae27 100644
                  self.dil_lost = Some(0);
              }
              // A slip, or something like one: the receiver holds its loops,
+@@ -2394,12 +2411,13 @@ impl Modem {
+         self.rx.set_frame_offset((INTERVALS as u64 - first % INTERVALS as u64) % INTERVALS as u64);
+         self.dil_read = vec![false; self.dil.len()];
+         self.dil_left = self.dil.len();
++        self.dil_passes = 0;
+         self.dil_recent.clear();
+         self.dil_lost = None;
+         self.before_dil.clear();
+         let next = already.last().map_or(first, |s| s.0 + 1);
+         // Two passes: one, and what a slip loses of it read again.
+-        let levels = self.dil_levels(next as i64, 2 * self.dil.len());
++        let levels = self.dil_levels(next as i64, (dil::PASSES + 1) * self.dil.len());
+         self.rx.expect_from(next, levels);
+         for &(raw, value) in already {
+             self.dil_symbol(raw, value);
+@@ -2509,6 +2527,15 @@ impl Modem {
+                 self.dil_recent.pop_front();
+             }
+             self.dil_lost = Some(gathered + 1);
++            if gathered + 1 >= DIL_KEPT_LOST - DIL_DELAY {
++                // Nothing to find it by: a long DIL's wrap from its quietest
++                // codewords to its loudest has nothing a move can be judged
++                // on for thousands of symbols. Taken as not moved -- the
++                // network repeats the DIL exactly, and a real slip shows up
++                // as readings that disagree, which the later passes outvote.
++                self.resume_unmoved();
++                return;
++            }
+             if gathered + 1 >= DIL_FIRST_LOOK && (gathered + 1).is_multiple_of(DIL_LOOK_EVERY) {
+                 self.find_dil();
+             }
+@@ -2538,6 +2565,15 @@ impl Modem {
+             self.analysis.feed(u, positive, (at + self.dil_interval) % INTERVALS, value);
+         }
+         if self.dil_left == 0 {
++            // Another pass, until all of them are in: each is read whole
++            // again, and the analysis pools every reading.
++            self.dil_passes += 1;
++            if self.dil_passes < dil::PASSES {
++                self.dil_read.iter_mut().for_each(|r| *r = false);
++                self.dil_left = self.dil.len();
++                return;
++            }
++            self.notes.push(format!("the DIL was read {} times", self.dil_passes));
+             self.finish_dil();
+         }
+     }
+@@ -2547,6 +2583,22 @@ impl Modem {
+     /// better than any other. No move at all, if that fits: a route that
+     /// robs a bit, or a burst of noise, spoils the reading without moving
+     /// anything.
++    /// Go on reading the DIL from where it was before a loss, with
++    /// everything held since.
++    fn resume_unmoved(&mut self) {
++        self.dil_lost = None;
++        let recent: Vec<(u64, f64)> = self.dil_recent.drain(..).collect();
++        let next = recent.last().map_or(0, |r| r.0 as i64 + 1);
++        let levels = self.dil_levels(next, (dil::PASSES + 1) * self.dil.len());
++        self.rx.expect_from(next as u64, levels);
++        for (raw, value) in recent {
++            self.count_dil(raw, value);
++            if self.stage != Stage::Dil {
++                return;
++            }
++        }
++    }
++
+     fn find_dil(&mut self) {
+         let window: Vec<(u64, f64)> = self.dil_recent.iter().skip(self.dil_recent.len().saturating_sub(DIL_SEARCH)).copied().collect();
+         // (move, relative error) for each move whose signs agree.
+@@ -2588,7 +2640,7 @@ impl Modem {
+             let offset = (self.rx.frame_offset() as i64 - moved).rem_euclid(INTERVALS as i64) as u64;
+             self.rx.set_frame_offset(offset);
+         }
+-        let levels = self.dil_levels(next, 2 * self.dil.len());
++        let levels = self.dil_levels(next, (dil::PASSES + 1) * self.dil.len());
+         self.rx.expect_from(next as u64, levels);
+         for (raw, value) in recent {
+             self.count_dil(raw, value);
 diff --git a/crates/datapump/src/v90/dil.rs b/crates/datapump/src/v90/dil.rs
-index f8b8ec1..9234140 100644
+index f8b8ec1..9410372 100644
 --- a/crates/datapump/src/v90/dil.rs
 +++ b/crates/datapump/src/v90/dil.rs
-@@ -109,6 +109,35 @@ pub const SLACK: f64 = 1.12;
+@@ -109,6 +109,39 @@ pub const SLACK: f64 = 1.12;
  /// codeword with an error that grows with what surrounds it, and in a random
  /// order that is a loud neighbour as often as not.
  pub fn design(law: Law, uinfo: u8) -> Descriptor {
@@ -45,6 +142,10 @@ index f8b8ec1..9234140 100644
 +    let _ = (law, uinfo);
 +    sportster()
 +}
++
++/// How many times the DIL plays before phase 4: the analogue modem reads
++/// this many whole passes, pooling them, before it sends CPt.
++pub const PASSES: usize = 3;
 +
 +/// The Sportster's signs pattern, 66 bits.
 +const SPORTSTER_SIGNS: &str = "101101101010001010110100101011010010110101001011010100101101010010";
@@ -71,7 +172,7 @@ index f8b8ec1..9234140 100644
      // The sign pattern: scrambled ones, so positive and negative in about
      // equal numbers and no line in the spectrum for an echo canceller in the
      // network to take for a tone.
-@@ -540,7 +569,7 @@ mod tests {
+@@ -540,7 +573,7 @@ mod tests {
  
      #[test]
      fn our_dil_asks_for_every_codeword_in_six_frames_each() {
@@ -80,7 +181,7 @@ index f8b8ec1..9234140 100644
          // Every codeword once up to a third of full scale, bar UINFO, which
          // the references read.
          let mut ucodes = d.ucodes.clone();
-@@ -571,7 +600,7 @@ mod tests {
+@@ -571,7 +604,7 @@ mod tests {
      }
  
      fn analyse(noise: f64, rob: bool) -> Route {
@@ -89,6 +190,35 @@ index f8b8ec1..9234140 100644
          let mut analysis = Analysis::new();
          let mut x = 0x1234_5678_9abc_def0u64;
          for (n, (u, positive)) in d.symbols().enumerate() {
+diff --git a/crates/datapump/src/v92/analogue.rs b/crates/datapump/src/v92/analogue.rs
+index 75001b9..7b80833 100644
+--- a/crates/datapump/src/v92/analogue.rs
++++ b/crates/datapump/src/v92/analogue.rs
+@@ -2361,7 +2361,8 @@ impl Modem {
+     /// as long as the DIL, rounded up to whole twelve-symbol frames (8.5.7,
+     /// 9.5.2.1.9).
+     fn trn1u_over_dil(&self) -> u64 {
+-        let dil = self.settings.descriptor.len() as u64;
++        // The DIL plays [`crate::v90::dil::PASSES`] times before CPt.
++        let dil = (self.settings.descriptor.len() * crate::v90::dil::PASSES) as u64;
+         let frames = dil.div_ceil(UP_INTERVALS as u64) * UP_INTERVALS as u64;
+         frames.max(TRN1U_MINIMUM)
+     }
+@@ -2509,8 +2510,12 @@ impl Modem {
+                 };
+                 if self.zeroes == JP_PRIME_BITS {
+                     self.jp_prime = true;
+-                    self.dil_left = self.settings.descriptor.len();
+-                    self.notes.push(format!("Jp' read, DIL of {} symbols", self.dil_left));
++                    self.dil_left = self.settings.descriptor.len() * crate::v90::dil::PASSES;
++                    self.notes.push(format!(
++                        "Jp' read, DIL of {} symbols, read {} times",
++                        self.settings.descriptor.len(),
++                        crate::v90::dil::PASSES
++                    ));
+                 }
+             }
+             _ => {}
 diff --git a/crates/datapump/src/v92/dil.rs b/crates/datapump/src/v92/dil.rs
 index 005c405..04dbca4 100644
 --- a/crates/datapump/src/v92/dil.rs
