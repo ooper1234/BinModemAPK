@@ -1,8 +1,8 @@
 diff --git a/crates/datapump/src/v90/analogue.rs b/crates/datapump/src/v90/analogue.rs
-index a9727e9..0459396 100644
+index a9727e9..b935ca9 100644
 --- a/crates/datapump/src/v90/analogue.rs
 +++ b/crates/datapump/src/v90/analogue.rs
-@@ -79,7 +79,11 @@ const R_MOVED: usize = 6;
+@@ -79,7 +79,16 @@ const R_MOVED: usize = 6;
  /// before a loss was noticed is held with what comes after it; symbols a
  /// search for where the DIL went looks at; and how far a slip can move it.
  const DIL_DELAY: usize = 96;
@@ -12,10 +12,15 @@ index a9727e9..0459396 100644
 +/// A DIL lost with no more than one part in this many left to read is
 +/// finished where it is.
 +const DIL_ENOUGH_OF: usize = 20;
++
++/// Symbols of the DIL that go by between this end's reading reaching a
++/// symbol and the digital modem hearing the answer, beyond the round trip:
++/// [`DIL_DELAY`], S and S-bar, and the digital modem's finding them.
++const DIL_ANSWER: usize = 540;
  const DIL_MOST_MOVED: i64 = 400;
  
  /// When to look for where the DIL went, and how often after that: a buffer
-@@ -1564,6 +1568,9 @@ pub struct Modem {
+@@ -1564,6 +1573,9 @@ pub struct Modem {
      dil_interval: usize,
      dil_read: Vec<bool>,
      dil_left: usize,
@@ -25,7 +30,7 @@ index a9727e9..0459396 100644
      /// Symbols not yet counted, and since a slip was noticed, how many have
      /// been gathered to find where the DIL went.
      dil_recent: VecDeque<(u64, f64)>,
-@@ -1680,6 +1687,7 @@ impl Modem {
+@@ -1680,6 +1692,7 @@ impl Modem {
              dil_moved: 0,
              before_dil: VecDeque::new(),
              dil_found_late: false,
@@ -33,7 +38,7 @@ index a9727e9..0459396 100644
              jd_gone: false,
              r_moved: 0,
              analysis: Analysis::new(),
-@@ -2310,6 +2318,15 @@ impl Modem {
+@@ -2310,6 +2323,15 @@ impl Modem {
              Heard::Lost if self.stage == Stage::Dil && self.dil_lost.is_none() => {
                  // What arrived just before the loss was noticed is held with
                  // the rest until it is known whether anything moved.
@@ -49,7 +54,7 @@ index a9727e9..0459396 100644
                  self.dil_lost = Some(0);
              }
              // A slip, or something like one: the receiver holds its loops,
-@@ -2394,12 +2411,13 @@ impl Modem {
+@@ -2394,12 +2416,13 @@ impl Modem {
          self.rx.set_frame_offset((INTERVALS as u64 - first % INTERVALS as u64) % INTERVALS as u64);
          self.dil_read = vec![false; self.dil.len()];
          self.dil_left = self.dil.len();
@@ -64,7 +69,7 @@ index a9727e9..0459396 100644
          self.rx.expect_from(next, levels);
          for &(raw, value) in already {
              self.dil_symbol(raw, value);
-@@ -2509,6 +2527,15 @@ impl Modem {
+@@ -2509,6 +2532,15 @@ impl Modem {
                  self.dil_recent.pop_front();
              }
              self.dil_lost = Some(gathered + 1);
@@ -80,7 +85,18 @@ index a9727e9..0459396 100644
              if gathered + 1 >= DIL_FIRST_LOOK && (gathered + 1).is_multiple_of(DIL_LOOK_EVERY) {
                  self.find_dil();
              }
-@@ -2538,6 +2565,15 @@ impl Modem {
+@@ -2533,11 +2565,26 @@ impl Modem {
+         }
+         self.dil_read[at] = true;
+         self.dil_left -= 1;
++        // The last pass ends early by what it takes the answer to reach the
++        // digital modem, so that the DIL stops there at the end of its last
++        // pass: [`dil::PASSES`] of them heard, no more.
++        if self.dil_passes + 1 >= dil::PASSES && self.dil_left > 0 && self.dil_left <= self.dil_lead() {
++            self.dil_left = 0;
++        }
+         let (u, positive) = self.dil[at];
+         if self.dil_trusted[at] != Trust::Spoiled {
              self.analysis.feed(u, positive, (at + self.dil_interval) % INTERVALS, value);
          }
          if self.dil_left == 0 {
@@ -96,10 +112,19 @@ index a9727e9..0459396 100644
              self.finish_dil();
          }
      }
-@@ -2547,6 +2583,22 @@ impl Modem {
+@@ -2547,6 +2594,31 @@ impl Modem {
      /// better than any other. No move at all, if that fits: a route that
      /// robs a bit, or a burst of noise, spoils the reading without moving
      /// anything.
++    /// How many symbols before the end of the last pass of the DIL its
++    /// reading stops: the round trip, what this end holds back and takes to
++    /// answer, and half a segment, so that the answer reaches the digital
++    /// modem in the last segment and the DIL ends on the pass's boundary.
++    fn dil_lead(&self) -> usize {
++        let segment = self.descriptor.ucodes.last().map_or(0, |&u| self.descriptor.segment_length(u));
++        (self.settings.round_trip * 8000.0).round() as usize + DIL_ANSWER + segment / 2
++    }
++
 +    /// Go on reading the DIL from where it was before a loss, with
 +    /// everything held since.
 +    fn resume_unmoved(&mut self) {
@@ -119,7 +144,7 @@ index a9727e9..0459396 100644
      fn find_dil(&mut self) {
          let window: Vec<(u64, f64)> = self.dil_recent.iter().skip(self.dil_recent.len().saturating_sub(DIL_SEARCH)).copied().collect();
          // (move, relative error) for each move whose signs agree.
-@@ -2588,7 +2640,7 @@ impl Modem {
+@@ -2588,7 +2660,7 @@ impl Modem {
              let offset = (self.rx.frame_offset() as i64 - moved).rem_euclid(INTERVALS as i64) as u64;
              self.rx.set_frame_offset(offset);
          }
@@ -191,26 +216,53 @@ index f8b8ec1..9410372 100644
          let mut x = 0x1234_5678_9abc_def0u64;
          for (n, (u, positive)) in d.symbols().enumerate() {
 diff --git a/crates/datapump/src/v92/analogue.rs b/crates/datapump/src/v92/analogue.rs
-index 75001b9..7b80833 100644
+index 75001b9..f9b7257 100644
 --- a/crates/datapump/src/v92/analogue.rs
 +++ b/crates/datapump/src/v92/analogue.rs
-@@ -2361,7 +2361,8 @@ impl Modem {
+@@ -111,6 +111,10 @@ pub const FS: f64 = 8000.0;
+ 
+ /// "Before transmitting signal Ru, the analogue modem shall transmit silence for
+ /// a period of 70 +- 5 ms" (9.5.2.1.1).
++/// DIL symbols that go by between this end's reading the last one it waits
++/// for and the digital modem hearing CPt, beyond the round trip.
++const DIL_ANSWER: usize = 440;
++
+ const LEAD_IN: f64 = 0.070;
+ 
+ /// Ru is 384T and R-bar-u 24T (9.5.2.1.1): 64 and 4 periods of the six-symbol
+@@ -2361,11 +2365,24 @@ impl Modem {
      /// as long as the DIL, rounded up to whole twelve-symbol frames (8.5.7,
      /// 9.5.2.1.9).
      fn trn1u_over_dil(&self) -> u64 {
 -        let dil = self.settings.descriptor.len() as u64;
 +        // The DIL plays [`crate::v90::dil::PASSES`] times before CPt.
-+        let dil = (self.settings.descriptor.len() * crate::v90::dil::PASSES) as u64;
++        let dil = self.dil_wanted() as u64;
          let frames = dil.div_ceil(UP_INTERVALS as u64) * UP_INTERVALS as u64;
          frames.max(TRN1U_MINIMUM)
      }
-@@ -2509,8 +2510,12 @@ impl Modem {
+ 
++    /// How much of the DIL is read before CPt: [`crate::v90::dil::PASSES`]
++    /// passes, less what it takes CPt to reach the digital modem -- the round
++    /// trip, CPt's start, and half a segment -- so that the DIL ends there on
++    /// the last pass's boundary: that many passes heard, no more.
++    fn dil_wanted(&self) -> usize {
++        let d = &self.settings.descriptor;
++        let all = d.len() * crate::v90::dil::PASSES;
++        let segment = d.ucodes.last().map_or(0, |&u| d.segment_length(u));
++        let lead = (self.settings.round_trip * 8000.0).round() as usize + DIL_ANSWER + segment / 2;
++        all.saturating_sub(lead).max(d.len())
++    }
++
+     /// Whether Jp' has been read and a whole pass of the DIL has arrived after
+     /// it.
+     fn dil_complete(&self) -> bool {
+@@ -2509,8 +2526,12 @@ impl Modem {
                  };
                  if self.zeroes == JP_PRIME_BITS {
                      self.jp_prime = true;
 -                    self.dil_left = self.settings.descriptor.len();
 -                    self.notes.push(format!("Jp' read, DIL of {} symbols", self.dil_left));
-+                    self.dil_left = self.settings.descriptor.len() * crate::v90::dil::PASSES;
++                    self.dil_left = self.dil_wanted();
 +                    self.notes.push(format!(
 +                        "Jp' read, DIL of {} symbols, read {} times",
 +                        self.settings.descriptor.len(),
